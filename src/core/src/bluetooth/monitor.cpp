@@ -63,6 +63,10 @@ namespace tether::bluetooth {
         std::optional<bool> secure_connections;
         std::chrono::steady_clock::time_point secure_checked_at{};
 
+        // Set before the thread starts, never changed after. Called on the watcher thread.
+        std::function<void()> on_change;
+        std::function<void()> on_resume;
+
         void run();
         void refresh();
         void schedule_refresh();
@@ -163,6 +167,28 @@ namespace tether::bluetooth {
             impl->schedule_refresh();
         }
 
+        // logind says true before the machine sleeps and false once it is back. The backoffs run on a clock that stood
+        // still meanwhile, and the links are whatever the phone did about it.
+        void on_prepare_for_sleep(GDBusConnection*,
+                                  const gchar*,
+                                  const gchar*,
+                                  const gchar*,
+                                  const gchar*,
+                                  GVariant* parameters,
+                                  gpointer user_data) {
+            gboolean sleeping = TRUE;
+            if (g_variant_is_of_type(parameters, G_VARIANT_TYPE("(b)")))
+                g_variant_get(parameters, "(b)", &sleeping);
+            if (sleeping)
+                return;
+            auto* impl = static_cast<MonitorState*>(user_data);
+            debug::log(INFO, "bluetooth: back from suspend, checking the iPhone's links");
+            impl->secure_checked_at = {};
+            impl->schedule_refresh();
+            if (impl->on_resume)
+                impl->on_resume();
+        }
+
         // on watcher thread once it iterates its context
         gboolean quit_loop(gpointer user_data) {
             auto* state = static_cast<MonitorState*>(user_data);
@@ -179,6 +205,8 @@ namespace tether::bluetooth {
         uint64_t one = 1;
         if (write(efd, &one, sizeof(one)) < 0)
             debug::log(WARN, "bluetooth: failed to signal event fd");
+        if (on_change)
+            on_change();
     }
 
     void MonitorState::schedule_refresh() {
@@ -332,7 +360,9 @@ namespace tether::bluetooth {
     }
 
     std::optional<bool> MonitorState::read_secure_connections(const std::string& adapter_id) {
-        constexpr auto RECHECK_AFTER = std::chrono::seconds(30);
+        // Each check runs btmgmt. The setting only takes a new value while the adapter is off, and refresh() asks again
+        // when that changes, so a known answer is good for a long while.
+        const auto RECHECK_AFTER = secure_connections ? std::chrono::seconds(600) : std::chrono::seconds(30);
         if (adapter_id.empty()) {
             secure_adapter.clear();
             secure_connections.reset();
@@ -379,6 +409,14 @@ namespace tether::bluetooth {
             preferred = preferred_adapter_id;
             if (ask_kernel)
                 apply_kernel_links(parsed, kernel_links, objects);
+            const auto power = [](const BluezObjects& seen) {
+                std::map<std::string, bool> out;
+                for (const auto& adapter : seen.adapters)
+                    out[adapter.path] = adapter.powered;
+                return out;
+            };
+            if (power(parsed) != power(objects))
+                secure_checked_at = {};
         }
         Capability resolved = resolve_capability(parsed, std::nullopt, preferred);
         resolved =
@@ -429,6 +467,16 @@ namespace tether::bluetooth {
                                                                    on_disconnected,
                                                                    this,
                                                                    nullptr));
+        subscriptions.push_back(g_dbus_connection_signal_subscribe(conn,
+                                                                   "org.freedesktop.login1",
+                                                                   "org.freedesktop.login1.Manager",
+                                                                   "PrepareForSleep",
+                                                                   "/org/freedesktop/login1",
+                                                                   nullptr,
+                                                                   G_DBUS_SIGNAL_FLAGS_NONE,
+                                                                   on_prepare_for_sleep,
+                                                                   this,
+                                                                   nullptr));
 
         refresh();
 
@@ -459,6 +507,11 @@ namespace tether::bluetooth {
     BluezMonitor::BluezMonitor() : impl_(std::make_unique<MonitorState>()) {}
 
     BluezMonitor::~BluezMonitor() { stop(); }
+
+    void BluezMonitor::set_hooks(std::function<void()> on_change, std::function<void()> on_resume) {
+        impl_->on_change = std::move(on_change);
+        impl_->on_resume = std::move(on_resume);
+    }
 
     bool BluezMonitor::start() {
         if (impl_->running)

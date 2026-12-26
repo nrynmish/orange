@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <tether/base64.hpp>
 #include <tether/crypto.hpp>
+#include <tether/net.hpp>
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -760,6 +761,77 @@ namespace {
     }
 
     // The real daemon, twice: what one run changed is what the next one lists, and every client hears of it.
+    // A panel indicator has no business reading messages or the clipboard, so it can ask for less.
+    TEST_F(HeadlessRuntime, ASubscriberCanAskForSomeEventsOnly) {
+        fs::create_directories(root / "home/.local/share/tether");
+        fs::create_directories(root / "home/.config/tether");
+        std::ofstream(root / "home/.config/tether/bluetooth.json") << R"({"retention":"plaintext"})";
+        const auto now = std::time(nullptr);
+        std::ofstream(root / "home/.local/share/tether/notifications.ndjson")
+            << json{{"id", "one"}, {"app_id", "a"}, {"title", "one"}, {"arrived", now}, {"timestamp", now}} << "\n";
+        Peer local;
+        start(local);
+        Peer picky;
+        picky.fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        strcpy(address.sun_path, (root / "runtime/tether/tetherd.sock").c_str());
+        ASSERT_EQ(connect(picky.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+        picky.send({{"command", "subscribe"}, {"events", {"bt_notification_history_changed"}}});
+        ASSERT_FALSE(picky.until("protocol_info").is_null());
+
+        // Heard by every ordinary subscriber, then the one that was asked for.
+        local.send({{"command", "bt_set_ancs_content"}, {"enabled", false}});
+        local.send({{"command", "bt_notification_mark_read"}, {"ids", {"one"}}});
+        std::vector<std::string> heard;
+        for (json event; !(event = picky.next(500ms)).is_null();)
+            heard.push_back(event.value("command", ""));
+        for (const auto& command : heard)
+            EXPECT_EQ(command, "bt_notification_history_changed");
+        EXPECT_FALSE(heard.empty());
+    }
+
+    // What systemd sends to stop it, to a daemon asleep in epoll_wait().
+    TEST_F(HeadlessRuntime, SigtermEndsAnIdleDaemonCleanly) {
+        Peer local;
+        start(local);
+        const pid_t daemon = children.back();
+        // Past its start-up, when any event at all would have made it notice.
+        std::this_thread::sleep_for(300ms);
+        kill(daemon, SIGTERM);
+        EXPECT_EQ(finish(daemon), 0) << contents(root / "daemon.log");
+        EXPECT_FALSE(fs::exists(root / "runtime/tether/tetherd.sock"));
+        EXPECT_NE(contents(root / "daemon.log").find("tetherd shutdown complete"), std::string::npos);
+    }
+
+    TEST_F(HeadlessRuntime, ASecondDaemonIsTurnedAwayAndTheFirstGoesOn) {
+        Peer local;
+        start(local);
+        const pid_t first = children.back();
+        const pid_t second = spawn({(root / "bin/tetherd").string()}, "second.log");
+        EXPECT_EQ(finish(second), tether::EXIT_ALREADY_RUNNING) << contents(root / "second.log");
+        EXPECT_EQ(kill(first, 0), 0);
+        local.send({{"command", "state_snapshot"}});
+        EXPECT_FALSE(local.until("state_snapshot").is_null()) << "the socket no longer leads to the first one";
+    }
+
+    // The unit takes over from a daemon a client started, which needs a moment to go.
+    TEST_F(HeadlessRuntime, ADaemonToldToWaitTakesOverOnceTheFirstIsGone) {
+        Peer local;
+        start(local);
+        const pid_t first = children.back();
+        env["TETHER_LOCK_WAIT"] = "5";
+        const pid_t second = spawn({(root / "bin/tetherd").string()}, "second.log");
+        std::this_thread::sleep_for(300ms);
+        EXPECT_EQ(waitpid(second, nullptr, WNOHANG), 0) << contents(root / "second.log");
+        kill(first, SIGTERM);
+        EXPECT_EQ(finish(first), 0);
+        for (int i = 0; i < 300 && contents(root / "second.log").find("tetherd is running") == std::string::npos; ++i)
+            std::this_thread::sleep_for(10ms);
+        EXPECT_NE(contents(root / "second.log").find("tetherd is running"), std::string::npos);
+        EXPECT_TRUE(fs::exists(root / "runtime/tether/tetherd.sock"));
+    }
+
     TEST_F(HeadlessRuntime, NotificationHistorySurvivesARestart) {
         const auto data = root / "home/.local/share/tether";
         const auto store = data / "notifications.ndjson";

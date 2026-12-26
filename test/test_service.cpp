@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <gtest/gtest.h>
+#include <tether/net.hpp>
 #include <tether/service.hpp>
 #include <unistd.h>
 
@@ -37,7 +38,26 @@ TEST_F(ServiceTest, RenderTetherdUnitFillsInExecStart) {
 
     EXPECT_NE(unit.find("ExecStart=/usr/bin/tetherd"), std::string::npos) << unit;
     EXPECT_EQ(unit.find("__TETHERD_EXEC__"), std::string::npos) << unit;
-    EXPECT_NE(unit.find("WantedBy=default.target"), std::string::npos) << unit;
+}
+
+TEST_F(ServiceTest, TheUnitStartsAndStopsWithTheDesktop) {
+    const std::string unit = tether::render_tetherd_unit("/usr/bin/tetherd");
+
+    // Not default.target: that is reached before the desktop has exported DISPLAY and XAUTHORITY.
+    EXPECT_NE(unit.find("\nWantedBy=graphical-session.target\n"), std::string::npos) << unit;
+    EXPECT_NE(unit.find("\nPartOf=graphical-session.target\n"), std::string::npos) << unit;
+}
+
+TEST_F(ServiceTest, TheUnitRestartsAfterACrashButNotForever) {
+    const std::string unit = tether::render_tetherd_unit("/usr/bin/tetherd");
+
+    EXPECT_NE(unit.find("\nRestart=on-failure\n"), std::string::npos) << unit;
+    EXPECT_NE(unit.find("\nStartLimitBurst="), std::string::npos) << unit;
+    // Another tetherd holds the lock; the two must agree on how that is said.
+    EXPECT_NE(unit.find("\nRestartPreventExitStatus=" + std::to_string(tether::EXIT_ALREADY_RUNNING) + "\n"),
+              std::string::npos)
+        << unit;
+    EXPECT_NE(unit.find("TETHER_LOCK_WAIT="), std::string::npos) << unit;
 }
 
 TEST_F(ServiceTest, InstallWritesTheUnitAndUninstallTakesItBack) {
@@ -53,6 +73,24 @@ TEST_F(ServiceTest, InstallWritesTheUnitAndUninstallTakesItBack) {
     EXPECT_TRUE(removed.errors.empty());
     EXPECT_TRUE(removed.changed);
     EXPECT_FALSE(fs::exists(unit_));
+}
+
+// systemctl will not disable a unit whose file is gone, so its links go with it.
+TEST_F(ServiceTest, UninstallTakesTheLinksThatEnabledIt) {
+    ASSERT_TRUE(tether::install_tetherd_service(config_).errors.empty());
+    const fs::path ours = config_ / "systemd/user/graphical-session.target.wants/tetherd.service";
+    const fs::path packaged = config_ / "systemd/user/default.target.wants/tetherd.service";
+    const fs::path other = config_ / "systemd/user/graphical-session.target.wants/other.service";
+    fs::create_directories(ours.parent_path());
+    fs::create_directories(packaged.parent_path());
+    fs::create_symlink(unit_, ours);
+    fs::create_symlink("/usr/lib/systemd/user/tetherd.service", packaged);
+    fs::create_symlink("/usr/lib/systemd/user/other.service", other);
+
+    EXPECT_TRUE(tether::uninstall_tetherd_service(config_).changed);
+    EXPECT_FALSE(fs::is_symlink(ours));
+    EXPECT_TRUE(fs::is_symlink(packaged));
+    EXPECT_TRUE(fs::is_symlink(other));
 }
 
 TEST_F(ServiceTest, UninstallingWhatWasNeverInstalledIsNotAnError) {

@@ -86,7 +86,8 @@ namespace tether::bluetooth {
 
         bool ancs_notifying = false;
 
-        // GAP Device Name characteristic
+        // A characteristic any peer may read, to tell a live GATT link from a cached tree: the GAP Device Name, else
+        // the Manufacturer Name.
         std::string gap_name_path;
 
         // Device1.ServicesResolved

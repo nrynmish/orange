@@ -49,6 +49,13 @@ fmt:
 extension:
 	@./extension/build.sh
 
+.PHONY: shell-extension shell-extension-uninstall
+shell-extension:
+	@./scripts/orange-shell-extension.sh install
+
+shell-extension-uninstall:
+	@./scripts/orange-shell-extension.sh uninstall
+
 .PHONY: reset reset-wifi reset-bt
 reset:
 	@./scripts/tether-reset.sh all

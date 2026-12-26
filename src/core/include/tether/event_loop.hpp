@@ -22,8 +22,7 @@ namespace tether {
         // Add a file descriptor to be watched for EPOLLIN
         bool addFd(int fd, Callback cb);
 
-        // Queue a function to run on the loop thread. The only member safe to call
-        // from another thread.
+        // Queue a function to run on the loop thread. Safe to call from another thread.
         void post(std::function<void()> fn);
 
         // Remove a file descriptor from being watched
@@ -32,7 +31,8 @@ namespace tether {
         // Run the event loop (blocks forever until stopped)
         void run();
 
-        // Signal the event loop to stop
+        // Ends run(), or the next run() when none is going on. Safe to call from another thread and from a signal
+        // handler.
         void stop();
 
     private:
@@ -40,7 +40,7 @@ namespace tether {
 
         int epoll_fd_;
         int post_fd_ = -1;
-        std::atomic<bool> running_;
+        std::atomic<bool> stopping_{false};
         std::map<int, Callback> callbacks_;
         std::mutex post_mutex_;
         std::vector<std::function<void()>> posted_;

@@ -10,6 +10,18 @@ All communication happens via **newline-delimited JSON**. Every individual comma
 
 If a payload arrives that cannot be parsed as JSON, the daemon will gracefully ignore it. After successfully processing a message, the server currently sends an ad-hoc text response `OK\n`, though standard JSON responses may replace this over time.
 
+### `subscribe` (Local client -> Daemon)
+
+**Payload**: `{"command":"subscribe"}`, or `{"command":"subscribe","events":["bt_notification_history_changed"]}`
+
+Sends every event the daemon broadcasts to this socket from now on, starting with `protocol_info`, a state snapshot
+and `bt_connection_changed`. With `events`, only the named events are sent, and the opening is `protocol_info` plus
+`bt_connection_changed` when that is one of them. A client that shows only notifications should name what it needs:
+the other events carry messages and clipboard contents. `unsubscribe` ends it.
+
+A subscriber that stops reading is disconnected once its socket buffer is full, since it would otherwise miss events
+without knowing. It should reconnect and ask for the current state again.
+
 ### `protocol_info` (Local client -> Daemon)
 
 **Payload**: `{"command":"protocol_info"}`. The daemon answers the requesting

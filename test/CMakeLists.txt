@@ -106,6 +106,21 @@ add_executable(tether_map_test test_map_recovery.cpp)
 target_link_libraries(tether_map_test PRIVATE tether GTest::gtest)
 gtest_discover_tests(tether_map_test PROPERTIES TIMEOUT 90)
 
+# The ANCS client against a stand-in BlueZ, on a made-up clock.
+add_executable(tether_ancs_test test_ancs_recovery.cpp)
+target_link_libraries(tether_ancs_test PRIVATE tether GTest::gtest)
+gtest_discover_tests(tether_ancs_test PROPERTIES TIMEOUT 60)
+
+# The GNOME Shell extension, as far as it runs without a shell.
+find_program(GJS gjs)
+if(GJS)
+    add_test(NAME ShellExtension.Model
+             COMMAND ${GJS} -m "${CMAKE_CURRENT_SOURCE_DIR}/shell_extension_model.js")
+    add_test(NAME ShellExtension.Client
+             COMMAND ${GJS} -m "${CMAKE_CURRENT_SOURCE_DIR}/shell_extension_client.js")
+    set_tests_properties(ShellExtension.Model ShellExtension.Client PROPERTIES TIMEOUT 30)
+endif()
+
 # These exercise the actual daemon/CLI in isolated homes, on the daemon's fixed port.
 add_executable(tether_container_store_fixture fixtures/container_store.cpp)
 target_link_libraries(tether_container_store_fixture PRIVATE tether)

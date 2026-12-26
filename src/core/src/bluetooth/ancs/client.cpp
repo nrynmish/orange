@@ -11,6 +11,7 @@
 #include <deque>
 #include <gio/gio.h>
 #include <mutex>
+#include <utility>
 
 namespace tether::bluetooth::ancs {
 
@@ -36,6 +37,8 @@ namespace tether::bluetooth::ancs {
 
         bool subscribed = false;
         bool dead_link_logged = false;
+        // Set under `inbox` once packets were dropped, so a burst is logged once.
+        bool overflow_logged = false;
 
         std::atomic<bool> ready{false};
         bool content_enabled = false;
@@ -47,6 +50,9 @@ namespace tether::bluetooth::ancs {
         int64_t next_probe = 0;
         int64_t next_verify = 0;
         int64_t next_reconnect = 0;
+        RetryBackoff discover_backoff{ANCS_RETRY_MAX_SECONDS};
+        RetryBackoff subscribe_backoff{ANCS_RETRY_MAX_SECONDS};
+        RetryBackoff probe_backoff{ANCS_PROBE_MAX_SECONDS};
 
         // Guards everything that crosses a thread boundary: the two GATT buffers
         // filled on the GLib thread, the characteristic paths that thread compares
@@ -102,6 +108,7 @@ namespace tether::bluetooth::ancs {
         void verify_subscription();
         void rebuild(const std::string& reason);
         bool link_alive() const;
+        void allow_retry_now();
         void drain(int64_t now);
         void handle_source_event(const SourceEvent& event, int64_t now);
         void fetch(const SourceEvent& event);
@@ -140,16 +147,19 @@ namespace tether::bluetooth::ancs {
             gsize length = 0;
             const guchar* bytes = static_cast<const guchar*>(g_variant_get_fixed_array(value, &length, 1));
             bool queued = false;
+            bool kept = true;
             if (bytes && length) {
                 std::vector<uint8_t> copy(bytes, bytes + length);
                 std::lock_guard<std::mutex> lock(state->inbox);
                 if (state->notification_source_path == object_path) {
-                    state->pending_source.push_back(std::move(copy));
+                    kept = buffer_packet(state->pending_source, std::move(copy));
                     queued = true;
                 } else if (state->data_source_path == object_path) {
-                    state->pending_data.push_back(std::move(copy));
+                    kept = buffer_packet(state->pending_data, std::move(copy));
                     queued = true;
                 }
+                if (!kept && !std::exchange(state->overflow_logged, true))
+                    debug::log(WARN, "ancs: notifications arrive faster than they are handled; dropping the oldest");
             }
             g_variant_unref(value);
             if (queued && state->on_inbox)
@@ -157,6 +167,14 @@ namespace tether::bluetooth::ancs {
         }
 
     } // namespace
+
+    bool buffer_packet(std::deque<std::vector<uint8_t>>& queue, std::vector<uint8_t> packet) {
+        const bool full = queue.size() >= MAX_BUFFERED_PACKETS;
+        if (full)
+            queue.pop_front();
+        queue.push_back(std::move(packet));
+        return !full;
+    }
 
     void AncsClientState::set_status(bool now_ready, const std::string& text) {
         if (ready.load() == now_ready && reason == text)
@@ -190,6 +208,9 @@ namespace tether::bluetooth::ancs {
         // Until the user approves the phone's prompt, the control point
         // refuses every write. That is a pending permission, not a fault.
         debug::log(WARN, "ancs: control point write failed: {}", err);
+        // The link is gone though BlueZ said otherwise: check the subscription now, not at the next interval.
+        if (err.find("Not connected") != std::string::npos)
+            next_verify = 0;
         return false;
     }
 
@@ -267,10 +288,11 @@ namespace tether::bluetooth::ancs {
         // cached tree can accept StartNotify with no link
         if (!link_alive()) {
             if (!dead_link_logged)
-                debug::log(INFO, "ancs: GATT reads answer \"Not connected\", waiting for a live LE link");
+                debug::log(INFO, "ancs: no live LE link to the iPhone, waiting for one");
             dead_link_logged = true;
             return false;
         }
+        dead_link_logged = false;
 
         GDBusConnection* conn = monitor->connection();
         bool object_gone = false;
@@ -353,8 +375,9 @@ namespace tether::bluetooth::ancs {
     void AncsClientState::drop_gatt_paths() {
         unsubscribe();
         subscribed = false;
-        next_subscribe = 0;
         next_discover = 0;
+        if (ready)
+            allow_retry_now();
         std::lock_guard<std::mutex> lock(inbox);
         notification_source_path.clear();
         control_point_path.clear();
@@ -421,7 +444,10 @@ namespace tether::bluetooth::ancs {
         debug::log(INFO, "ancs: the notification subscription is no longer live ({}), rebuilding it", reason);
         unsubscribe();
         subscribed = false;
-        next_subscribe = 0;
+        // A session that never answered keeps its backoff: retrying it at once is how a link that is not there gets
+        // subscribed to over and over.
+        if (ready)
+            allow_retry_now();
         set_status(false, "Subscribing to the iPhone's notifications...");
         sequencer->reset();
         in_progress.clear();
@@ -436,10 +462,24 @@ namespace tether::bluetooth::ancs {
 
     bool AncsClientState::link_alive() const {
         for (const auto& device : monitor->snapshot().devices) {
-            if (device.path == device_path)
-                return gatt_link_alive(monitor->connection(), device.gap_name_path);
+            if (device.path != device_path)
+                continue;
+            // With nothing to read, the kernel's word that there is no LE link has to do.
+            if (device.gap_name_path.empty())
+                return device.le_link_observed.value_or(true);
+            return gatt_link_alive(monitor->connection(), device.gap_name_path);
         }
         return true;
+    }
+
+    void AncsClientState::allow_retry_now() {
+        discover_backoff.reset();
+        subscribe_backoff.reset();
+        probe_backoff.reset();
+        next_discover = 0;
+        next_subscribe = 0;
+        next_probe = 0;
+        dead_link_logged = false;
     }
 
     void AncsClientState::handle_source_event(const SourceEvent& incoming, int64_t now) {
@@ -516,8 +556,11 @@ namespace tether::bluetooth::ancs {
         if (response.command == CommandId::GetAppAttributes) {
             // The readiness probe: a Data Source answer proves the phone has
             // authorized notification access, which StartNotify alone does not.
-            if (!ready)
+            if (!ready) {
                 set_status(true, "Notification mirroring is active.");
+                subscribe_backoff.reset();
+                probe_backoff.reset();
+            }
 
             const std::string name = response.attribute(static_cast<uint8_t>(AppAttributeId::DisplayName));
             if (!response.app_id.empty()) {
@@ -661,9 +704,7 @@ namespace tether::bluetooth::ancs {
         state_->unsubscribe();
         state_->device_path = device_path;
         state_->subscribed = false;
-        state_->next_discover = 0;
-        state_->next_subscribe = 0;
-        state_->next_probe = 0;
+        state_->allow_retry_now();
         state_->next_verify = 0;
         state_->sequencer->reset();
         state_->in_progress.clear();
@@ -705,9 +746,15 @@ namespace tether::bluetooth::ancs {
             state_->rebuild(reason);
     }
 
+    void AncsClient::link_changed() { state_->allow_retry_now(); }
+
     bool AncsClient::ready() const { return state_->ready; }
 
     bool AncsClient::subscribed() const { return state_->subscribed; }
+
+    bool AncsClient::busy() const {
+        return state_->sequencer->in_flight() || state_->sequencer->queued() > 0 || !state_->held_popups.empty();
+    }
 
     const std::string& AncsClient::status_reason() const { return state_->reason; }
 
@@ -843,19 +890,23 @@ namespace tether::bluetooth::ancs {
         if (s->notification_source_path.empty()) {
             if (now < s->next_discover)
                 return;
-            s->next_discover = now + ANCS_RETRY_SECONDS;
+            s->next_discover = now + s->discover_backoff.next();
             if (!s->discover()) {
                 s->set_status(false, "Waiting for the iPhone's notification service.");
                 return;
             }
+            s->discover_backoff.reset();
         }
 
         if (!s->subscribed) {
             if (now < s->next_subscribe)
                 return;
-            s->next_subscribe = now + ANCS_RETRY_SECONDS;
+            // Counted whether or not it works: only an answer from the phone proves a subscription.
+            s->next_subscribe = now + s->subscribe_backoff.next();
             if (!s->subscribe()) {
-                s->set_status(false, "Subscribing to the iPhone's notifications...");
+                s->set_status(false,
+                              s->dead_link_logged ? "The iPhone is not connected over LE."
+                                                  : "Subscribing to the iPhone's notifications...");
                 return;
             }
             s->subscribed = true;
@@ -878,7 +929,7 @@ namespace tether::bluetooth::ancs {
         // A successful StartNotify proves only that the subscription exists, not
         // that iOS authorized notification access.
         if (!s->ready && now >= s->next_probe) {
-            s->next_probe = now + ANCS_RETRY_SECONDS;
+            s->next_probe = now + s->probe_backoff.next();
             s->set_status(false,
                           "Waiting for the iPhone to allow notification access. Settings > Bluetooth > (i) > "
                           "Share System Notifications.");

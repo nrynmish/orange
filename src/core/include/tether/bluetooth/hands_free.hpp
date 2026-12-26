@@ -90,4 +90,21 @@ namespace tether::bluetooth {
                                          const std::string& address,
                                          const std::filesystem::path& proc = "/proc");
 
+    // detect_hands_free_link() without walking every process each time: the answer holds while the kernel's RFCOMM
+    // sockets and the devices do, and is looked up again every RESCAN_SECONDS in case it does not.
+    class HandsFreeLinkProbe {
+    public:
+        static constexpr int RESCAN_SECONDS = 60;
+
+        HandsFreeLink look(const BluezObjects& objects,
+                           const std::string& address,
+                           int64_t now,
+                           const std::filesystem::path& proc = "/proc");
+
+    private:
+        std::string seen_;
+        HandsFreeLink link_;
+        int64_t next_scan_ = 0;
+    };
+
 } // namespace tether::bluetooth

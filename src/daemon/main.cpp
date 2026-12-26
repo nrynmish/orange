@@ -52,12 +52,10 @@ EpollEventLoop* g_loop = nullptr;
 // systemd's Restart=on-failure starts it again.
 static std::atomic<int> g_exit_code{0};
 
-void signal_handler(int) {
-    if (g_loop) {
-        debug::log(INFO, "\nStopping tetherd...");
-        g_loop->stop();
-        g_loop = nullptr;
-    }
+// Only async-signal-safe work belongs here: logging takes locks the interrupted thread may hold.
+static void signal_handler(int) {
+    if (EpollEventLoop* loop = g_loop)
+        loop->stop();
 }
 
 // The state dir log that stdout and stderr go to
@@ -554,12 +552,12 @@ int main(int argc, char** argv) {
     }
 
     // Capture signals gracefully
+    g_loop = &loop;
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
     std::signal(SIGPIPE, SIG_IGN); // Ignore SIGPIPE to prevent crash on closed connections
 
     SessionBusGuard session_bus(loop);
-    g_loop = &loop;
 
     const uint16_t port = listen_port();
     if (port == 0) {
@@ -651,6 +649,7 @@ int main(int argc, char** argv) {
 
     // Tells a bonded phone where to dial when mDNS is blocked.
     std::optional<bluetooth::LanInfoService> lan_info;
+    bluez.set_hooks([&connections] { connections.wake(); }, [&connections] { connections.resumed(); });
     if (bluez.start()) {
         bluetooth::g_bluez = &bluez;
         lan_info.emplace(bluez, hostname, port, Crypto::instance().get_my_fingerprint());
@@ -709,10 +708,10 @@ int main(int argc, char** argv) {
 
     debug::log(INFO, "tetherd is running. Press Ctrl-C to stop.");
     loop.run();
+    debug::log(INFO, "Stopping tetherd...");
 
     set_lan_trust_changed_handler(nullptr);
     // discovery destructor calls unpublish() automatically
-    debug::log(INFO, "tetherd shutdown complete.");
 
     // explicitly null globals to be safe during final stack unwinding
     bluetooth::g_bt_connections = nullptr;
@@ -726,6 +725,7 @@ int main(int argc, char** argv) {
     g_wayland = nullptr;
     g_file_manager = nullptr;
     g_loop = nullptr;
+    debug::log(INFO, "tetherd shutdown complete.");
 
     return g_exit_code;
 }

@@ -2,15 +2,93 @@
 #include "dbus_util.hpp"
 #include "tether/net.hpp"
 
+#include <algorithm>
 #include <chrono>
-#include <thread>
 
 namespace tether::bluetooth {
 
     namespace {
 
         constexpr const char* IFACE_TRANSFER = "org.bluez.obex.Transfer1";
-        constexpr int POLL_INTERVAL_MS = 50;
+        // How long to go without asking again when obexd says nothing.
+        constexpr int POLL_MIN_MS = 50;
+        constexpr int POLL_MAX_MS = 400;
+
+        // Wakes when obexd reports a change on one transfer. Its signals are delivered to a context of its own, which
+        // only this thread runs.
+        class TransferSignals {
+        public:
+            TransferSignals(GDBusConnection* bus, const std::string& path) : bus_(bus) {
+                context_ = g_main_context_new();
+                g_main_context_push_thread_default(context_);
+                subscription_ = g_dbus_connection_signal_subscribe(
+                    bus_,
+                    OBEX_NAME,
+                    IFACE_PROPS,
+                    "PropertiesChanged",
+                    path.c_str(),
+                    IFACE_TRANSFER,
+                    G_DBUS_SIGNAL_FLAGS_NONE,
+                    +[](GDBusConnection*,
+                        const gchar*,
+                        const gchar*,
+                        const gchar*,
+                        const gchar*,
+                        GVariant* parameters,
+                        gpointer user_data) { static_cast<TransferSignals*>(user_data)->on_changed(parameters); },
+                    this,
+                    nullptr);
+            }
+
+            ~TransferSignals() {
+                g_dbus_connection_signal_unsubscribe(bus_, subscription_);
+                // GDBus drops its reference to the context from a source it leaves on it.
+                while (g_main_context_iteration(context_, FALSE)) {
+                }
+                g_main_context_pop_thread_default(context_);
+                g_main_context_unref(context_);
+            }
+
+            TransferSignals(const TransferSignals&) = delete;
+            TransferSignals& operator=(const TransferSignals&) = delete;
+
+            // Returns once the status changed or `ms` have passed. Progress alone does not count.
+            void wait(int ms) {
+                changed_ = false;
+                bool expired = false;
+                GSource* timer = g_timeout_source_new(static_cast<guint>(ms));
+                g_source_set_callback(
+                    timer,
+                    +[](gpointer user_data) -> gboolean {
+                        *static_cast<bool*>(user_data) = true;
+                        return G_SOURCE_REMOVE;
+                    },
+                    &expired,
+                    nullptr);
+                g_source_attach(timer, context_);
+                while (!changed_ && !expired)
+                    g_main_context_iteration(context_, TRUE);
+                g_source_destroy(timer);
+                g_source_unref(timer);
+            }
+
+        private:
+            void on_changed(GVariant* parameters) {
+                if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(sa{sv}as)")))
+                    return;
+                GVariant* changed = g_variant_get_child_value(parameters, 1);
+                if (GVariant* status = g_variant_lookup_value(changed, "Status", nullptr)) {
+                    changed_ = true;
+                    g_variant_unref(status);
+                }
+                g_variant_unref(changed);
+            }
+
+            GDBusConnection* bus_;
+            GMainContext* context_ = nullptr;
+            guint subscription_ = 0;
+            bool changed_ = false;
+        };
 
         TransferState poll_once(GDBusConnection* bus, const std::string& path) {
             GError* error = nullptr;
@@ -51,6 +129,8 @@ namespace tether::bluetooth {
     TransferState wait_for_transfer(GDBusConnection* bus, const std::string& path, int timeout_seconds) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_seconds);
         TransferState state = TransferState::Active;
+        TransferSignals signals(bus, path);
+        int pause_ms = POLL_MIN_MS;
         while (std::chrono::steady_clock::now() < deadline) {
             state = poll_once(bus, path);
             if (state == TransferState::Complete || state == TransferState::Error)
@@ -65,7 +145,8 @@ namespace tether::bluetooth {
             // rejected send apart from an accepted one starts to matter.
             if (state == TransferState::Gone)
                 return TransferState::Complete;
-            std::this_thread::sleep_for(std::chrono::milliseconds(POLL_INTERVAL_MS));
+            signals.wait(pause_ms);
+            pause_ms = std::min(pause_ms * 2, POLL_MAX_MS);
         }
         return state;
     }

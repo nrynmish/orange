@@ -1,14 +1,18 @@
 [Unit]
 Description=Tether daemon, bridging an iPhone to this computer
 Documentation=https://github.com/zackb/tether
-# Deliberately not tied to graphical-session.target: tetherd runs without a
-# Wayland session, it just does not sync the clipboard when there is none.
-After=dbus.socket network.target bluetooth.target
+# Started with the desktop, after it has given the user manager its DISPLAY,
+# WAYLAND_DISPLAY and XAUTHORITY: the clipboard and the apps a notification opens
+# need them. Stopped with it too, so the next login never inherits a daemon that
+# points at the last one's display. Neither line needs a desktop to exist; a
+# headless machine enables this with
+# "systemctl --user add-wants default.target tetherd.service".
+PartOf=graphical-session.target
+After=graphical-session-pre.target dbus.socket network.target bluetooth.target
 Wants=network.target
-# A tetherd a client spawned on its own holds the runtime lock, so this unit's
-# tetherd exits. Give up and say so rather than restarting into it forever.
-StartLimitIntervalSec=60
-StartLimitBurst=3
+# A daemon that keeps failing is given up on, not restarted forever.
+StartLimitIntervalSec=300
+StartLimitBurst=6
 
 [Service]
 Type=simple
@@ -18,12 +22,22 @@ Type=simple
 # Matched on the command line, not the process name: a client spawns the daemon
 # as argv[0] "tetherd", but an AppImage's name is what lands in comm.
 ExecStartPre=-/usr/bin/pkill -f ^tetherd
+# How long to wait for that one to let go of the lock.
+Environment=TETHER_LOCK_WAIT=10
 ExecStart=@TETHERD_EXEC@
 Restart=on-failure
-RestartSec=3
+RestartSec=2
+# Each restart in a row waits longer, up to 30 seconds. systemd before 254
+# ignores these two and waits RestartSec every time.
+RestartSteps=4
+RestartMaxDelaySec=30
+# Another tetherd holds the lock. Restarting would only run into it again.
+RestartPreventExitStatus=3
+# Closing the phone's Bluetooth sessions can wait on the phone.
+TimeoutStopSec=30
 # The daemon writes its own log into $XDG_STATE_HOME/tether.
 StandardOutput=null
 StandardError=journal
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

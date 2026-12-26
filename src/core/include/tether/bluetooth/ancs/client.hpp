@@ -2,9 +2,13 @@
 
 #include "tether/bluetooth/ancs/notifications.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace tether::bluetooth {
     class BluezMonitor;
@@ -14,6 +18,35 @@ namespace tether::bluetooth::ancs {
 
     // How often to retry discovery, subscription and the readiness probe.
     inline constexpr int ANCS_RETRY_SECONDS = 5;
+
+    // Ceilings the retries back off to while nothing changes. A link coming up starts them over, so these only bound
+    // how late a change nobody reported is noticed.
+    inline constexpr int ANCS_RETRY_MAX_SECONDS = 60;
+    inline constexpr int ANCS_PROBE_MAX_SECONDS = 20;
+
+    // What the GLib thread may buffer for a tick() held up in a D-Bus call. A replay of a full Notification Center is
+    // a few hundred packets.
+    inline constexpr size_t MAX_BUFFERED_PACKETS = 2048;
+
+    // Doubles from ANCS_RETRY_SECONDS up to a ceiling.
+    class RetryBackoff {
+    public:
+        explicit RetryBackoff(int ceiling) : ceiling_(ceiling) {}
+        // Seconds until the next attempt.
+        int next() {
+            const int wait = wait_;
+            wait_ = std::min(wait_ * 2, ceiling_);
+            return wait;
+        }
+        void reset() { wait_ = ANCS_RETRY_SECONDS; }
+
+    private:
+        int ceiling_;
+        int wait_ = ANCS_RETRY_SECONDS;
+    };
+
+    // Appends a packet, dropping the oldest at MAX_BUFFERED_PACKETS. False when one was dropped.
+    bool buffer_packet(std::deque<std::vector<uint8_t>>& queue, std::vector<uint8_t> packet);
 
     // How often a live subscription is re-confirmed against BlueZ.
     inline constexpr int ANCS_VERIFY_SECONDS = 30;
@@ -55,6 +88,9 @@ namespace tether::bluetooth::ancs {
         // is up then. No-op when not subscribed.
         void drop_session(const std::string& reason);
 
+        // A link to the phone came up: retry now rather than when the backoff says.
+        void link_changed();
+
         void tick(int64_t now);
 
         // Processes what has arrived since the last tick (replies, notifications, queued actions) and sends the
@@ -71,6 +107,9 @@ namespace tether::bluetooth::ancs {
         bool ready() const;
         // Whether a notification subscription is held. tick()'s thread only.
         bool subscribed() const;
+        // Whether something here is timed to the second: a request in flight or a popup held back. tick()'s thread
+        // only.
+        bool busy() const;
         const std::string& status_reason() const;
 
         // Queues a notification's positive or negative action. ANCS offers only these two.

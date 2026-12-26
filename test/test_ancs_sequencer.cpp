@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
+#include <tether/bluetooth/ancs/client.hpp>
 #include <tether/bluetooth/ancs/notifications.hpp>
 #include <tether/bluetooth/ancs/sequencer.hpp>
+#include <tether/bluetooth/supervisor_pace.hpp>
 
 using namespace tether::bluetooth::ancs;
 
@@ -13,16 +15,15 @@ namespace {
         bool write_succeeds = true;
 
         ControlPointSequencer make() {
-            return ControlPointSequencer([this](const std::vector<uint8_t>& payload) {
-                                             writes.push_back(payload);
-                                             return write_succeeds;
-                                         },
-                                         [this](const Request& request, const Response& response) {
-                                             completions.emplace_back(request, response);
-                                         },
-                                         [this](const Request& request, const std::string& reason) {
-                                             failures.emplace_back(request, reason);
-                                         });
+            return ControlPointSequencer(
+                [this](const std::vector<uint8_t>& payload) {
+                    writes.push_back(payload);
+                    return write_succeeds;
+                },
+                [this](const Request& request, const Response& response) {
+                    completions.emplace_back(request, response);
+                },
+                [this](const Request& request, const std::string& reason) { failures.emplace_back(request, reason); });
         }
     };
 
@@ -52,8 +53,8 @@ namespace {
 // --- Request encoding ----------------------------------------------------
 
 TEST(AncsSequencer, EncodesANotificationRequest) {
-    Request request = build_notification_request(0x01020304, {NotificationAttributeId::AppIdentifier,
-                                                              NotificationAttributeId::Message});
+    Request request = build_notification_request(
+        0x01020304, {NotificationAttributeId::AppIdentifier, NotificationAttributeId::Message});
 
     ASSERT_GE(request.payload.size(), 8u);
     EXPECT_EQ(request.payload[0], 0x00);
@@ -402,4 +403,33 @@ TEST(AncsNotifications, ClearingForgetsEverything) {
     registry.clear();
     EXPECT_EQ(registry.size(), 0u);
     EXPECT_EQ(registry.classify(event_for(1)), Decision::Fetch);
+}
+
+TEST(RetryBackoff, DoublesUpToItsCeilingAndStartsOver) {
+    RetryBackoff backoff(ANCS_RETRY_MAX_SECONDS);
+    for (const int wait : {5, 10, 20, 40, 60, 60})
+        EXPECT_EQ(backoff.next(), wait);
+    backoff.reset();
+    EXPECT_EQ(backoff.next(), 5);
+}
+
+TEST(AncsInbox, KeepsTheNewestPacketsWithinItsBound) {
+    std::deque<std::vector<uint8_t>> queue;
+    for (size_t i = 0; i < MAX_BUFFERED_PACKETS; ++i)
+        EXPECT_TRUE(buffer_packet(queue, {static_cast<uint8_t>(i), 0}));
+    EXPECT_FALSE(buffer_packet(queue, {42, 1}));
+    EXPECT_EQ(queue.size(), MAX_BUFFERED_PACKETS);
+    EXPECT_EQ(queue.front(), (std::vector<uint8_t>{1, 0}));
+    EXPECT_EQ(queue.back(), (std::vector<uint8_t>{42, 1}));
+}
+
+TEST(SupervisorPace, SlowsDownOnlyWhenNothingIsGoingOn) {
+    using namespace tether::bluetooth;
+    EXPECT_EQ(supervisor_tick_seconds({.quiet_seconds = 0}), SUPERVISOR_TICK_SECONDS);
+    EXPECT_EQ(supervisor_tick_seconds({.quiet_seconds = 600}), SUPERVISOR_IDLE_TICK_SECONDS);
+    EXPECT_EQ(supervisor_tick_seconds({.quiet_seconds = 600, .busy = true}), SUPERVISOR_TICK_SECONDS);
+    // Messages are listed when they are due, not up to a tick later.
+    EXPECT_EQ(supervisor_tick_seconds({.quiet_seconds = 600, .next_poll_in = 2}), 2);
+    EXPECT_EQ(supervisor_tick_seconds({.quiet_seconds = 600, .next_poll_in = -3}), SUPERVISOR_TICK_SECONDS);
+    EXPECT_EQ(supervisor_tick_seconds({.quiet_seconds = 600, .next_poll_in = 14}), SUPERVISOR_IDLE_TICK_SECONDS);
 }

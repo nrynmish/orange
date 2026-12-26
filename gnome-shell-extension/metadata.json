@@ -1,0 +1,8 @@
+{
+  "uuid": "orange-notifications@orange.local",
+  "name": "ORANGE Notifications",
+  "description": "Your iPhone's notifications in the top bar: an unread count, a preview on hover with the codes texts carry, and the Notifications Centre one click away. Needs the tetherd daemon.",
+  "shell-version": ["46"],
+  "url": "https://github.com/zackb/tether",
+  "version": 1
+}

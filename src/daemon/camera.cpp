@@ -91,10 +91,8 @@ namespace tether {
                 }
                 loopback_fd_ = open_camera_loopback(width, height);
 
-                pw_loop* loop = pw_thread_loop_get_loop(loop_);
-                idle_timer_ = pw_loop_add_timer(loop, on_idle, this);
-                timespec period{0, 1'000'000'000 / IDLE_FPS};
-                pw_loop_update_timer(loop, idle_timer_, &period, &period, false);
+                idle_timer_ = pw_loop_add_timer(pw_thread_loop_get_loop(loop_), on_idle, this);
+                pace_idle_timer();
                 pw_thread_loop_start(loop_);
             }
 
@@ -124,6 +122,7 @@ namespace tether {
                 const int fd = open_camera_loopback(width_, height_);
                 pw_thread_loop_lock(loop_);
                 loopback_fd_ = fd;
+                pace_idle_timer();
                 pw_thread_loop_unlock(loop_);
             }
 
@@ -163,6 +162,15 @@ namespace tether {
             }
 
         private:
+            // Runs the idle timer only while something could be looking: a PipeWire consumer, or a V4L2 device, which
+            // does not say whether it is read. Called with the loop lock held or the loop not started.
+            void pace_idle_timer() {
+                if (!idle_timer_)
+                    return;
+                timespec period{0, streaming_ || loopback_fd_ >= 0 ? 1'000'000'000 / IDLE_FPS : 0};
+                pw_loop_update_timer(pw_thread_loop_get_loop(loop_), idle_timer_, &period, &period, false);
+            }
+
             // Called with the loop lock held.
             void deliver(std::vector<uint8_t> i420) {
                 if (loopback_fd_ >= 0 && write(loopback_fd_, i420.data(), i420.size()) < 0 && !loopback_failed_) {
@@ -183,6 +191,7 @@ namespace tether {
             static void on_state_changed(void* data, pw_stream_state, pw_stream_state state, const char* error) {
                 auto* self = static_cast<PipeWireCamera*>(data);
                 self->streaming_ = state == PW_STREAM_STATE_STREAMING;
+                self->pace_idle_timer();
                 if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED)
                     self->failed_ = true;
                 if (state == PW_STREAM_STATE_ERROR)

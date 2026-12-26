@@ -9,6 +9,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -39,7 +40,8 @@ namespace tether {
     // Global list of active connected sessions
     static std::map<int, ClientSession> active_sessions;
     static std::mutex g_sessions_mutex;
-    static std::set<int> local_subscribers;
+    // Each with the events it wants, none meaning all of them.
+    static std::map<int, std::set<std::string>> local_subscribers;
     static std::mutex g_subscribers_mutex;
 
     std::map<int, ConnectedClientSnapshot> connected_remote_clients;
@@ -95,9 +97,9 @@ namespace tether {
         broadcast_local_event(make_otp_event({code, sender_domain, id}), exclude_fd);
     }
 
-    void register_local_subscriber(int fd) {
+    void register_local_subscriber(int fd, std::set<std::string> events) {
         std::lock_guard<std::mutex> lock(g_subscribers_mutex);
-        local_subscribers.insert(fd);
+        local_subscribers[fd] = std::move(events);
     }
 
     void unregister_local_subscriber(int fd) {
@@ -205,15 +207,34 @@ namespace tether {
 
     void write_ssl_packet(SSL* ssl, const std::string& packet) { robust_ssl_write(ssl, packet.c_str(), packet.size()); }
 
+    // A client that lost a packet would go on with a wrong picture, or a broken stream, and every later write to one
+    // that stopped reading would hold the daemon up again. Hanging up makes it reconnect and ask for the state afresh;
+    // the loop's read path does the rest.
     void write_plain_packet(int fd, const std::string& packet) {
-        robust_plain_write(fd, packet.c_str(), packet.size());
+        if (!robust_plain_write(fd, packet.c_str(), packet.size()))
+            shutdown(fd, SHUT_RDWR);
     }
 
     void broadcast_local_event(const nlohmann::json& event, int exclude_fd) {
-        const std::string packet = dump_lossy(event) + '\n';
+        const auto field = event.is_object() ? event.find("command") : event.end();
+        const std::string command =
+            event.is_object() && field != event.end() && field->is_string() ? field->get<std::string>() : std::string();
+        const auto wanted = [&command, exclude_fd](const auto& subscriber) {
+            const auto& [fd, events] = subscriber;
+            return fd != exclude_fd && (events.empty() || events.contains(command));
+        };
 
-        // Bluetooth state events feed the diagnostic timeline.
-        if (packet.find("\"bt_") != std::string::npos) {
+        // Bluetooth state events feed the diagnostic timeline, which wants the text already cleaned up.
+        const bool recorded = bluetooth::is_state_event(command);
+        if (!recorded) {
+            // With no window open there is nobody to write it out for.
+            std::lock_guard<std::mutex> lock(g_subscribers_mutex);
+            if (std::none_of(local_subscribers.begin(), local_subscribers.end(), wanted))
+                return;
+        }
+
+        const std::string packet = dump_lossy(event) + '\n';
+        if (recorded) {
             try {
                 bluetooth::record_diagnostic_event(nlohmann::json::parse(packet));
             } catch (...) {
@@ -221,11 +242,9 @@ namespace tether {
         }
 
         std::lock_guard<std::mutex> lock(g_subscribers_mutex);
-        for (int fd : local_subscribers) {
-            if (fd == exclude_fd)
-                continue;
-            write_plain_packet(fd, packet);
-        }
+        for (const auto& subscriber : local_subscribers)
+            if (wanted(subscriber))
+                write_plain_packet(subscriber.first, packet);
     }
 
     std::string lookup_known_host_name(const std::string& fingerprint) {
@@ -402,7 +421,7 @@ namespace tether {
         } else {
             // login managers create this, but only a login session exports the variable.
             const std::string fallback = "/run/user/" + std::to_string(getuid());
-            struct stat st{};
+            struct stat st {};
             if (lstat(fallback.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid())
                 throw std::runtime_error("XDG_RUNTIME_DIR is not set");
             base = fallback;
@@ -438,10 +457,20 @@ namespace tether {
             throw std::system_error(errno, std::system_category(), "Failed to open lock file");
         }
 
-        if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+        // The unit asks to wait: the tetherd it takes over from needs a moment to shut down.
+        int wait_ms = 0;
+        if (const char* value = std::getenv("TETHER_LOCK_WAIT"))
+            wait_ms = std::clamp(std::atoi(value), 0, 60) * 1000;
+        int locked = flock(fd, LOCK_EX | LOCK_NB);
+        for (; locked < 0 && errno == EWOULDBLOCK && wait_ms > 0; wait_ms -= 100) {
+            usleep(100 * 1000);
+            locked = flock(fd, LOCK_EX | LOCK_NB);
+        }
+
+        if (locked < 0) {
             if (errno == EWOULDBLOCK) {
                 debug::log(ERR, "tetherd is already running.");
-                exit(1);
+                exit(EXIT_ALREADY_RUNNING);
             } else {
                 throw std::system_error(errno, std::system_category(), "Failed to lock file");
             }

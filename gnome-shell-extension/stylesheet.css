@@ -1,0 +1,57 @@
+/* Dark whatever the desktop's own style is, in the colours the Notifications Centre uses. */
+.orange-badge {
+    background-color: #ff8a3d;
+    color: #1b1b1f;
+    font-size: 0.75em;
+    font-weight: bold;
+    border-radius: 9px;
+    padding: 1px 6px;
+    margin-left: 2px;
+}
+
+.orange-preview {
+    background-color: #1c1c20;
+    color: #f2f2f4;
+    border: 1px solid #36363c;
+    border-radius: 14px;
+    padding: 12px;
+    margin-top: 6px;
+    width: 26em;
+}
+
+.orange-header { spacing: 8px; padding: 2px 6px 8px; }
+.orange-title { font-weight: bold; font-size: 1.1em; }
+.orange-link { color: #ffa666; border-radius: 8px; padding: 4px 8px; }
+.orange-link:hover, .orange-link:focus { background-color: #2f2f35; }
+.orange-empty { color: #a9a9b2; padding: 18px 12px; }
+.orange-rows { spacing: 6px; }
+
+.orange-row {
+    background-color: #26262b;
+    border-radius: 10px;
+    padding: 8px 12px;
+    text-align: left;
+}
+.orange-row:hover, .orange-row:focus { background-color: #313138; }
+.orange-row-app, .orange-row-age { color: #a9a9b2; font-size: 0.85em; }
+.orange-row-title { color: #f2f2f4; }
+.orange-row-title.orange-unread { font-weight: bold; }
+.orange-row-body { color: #c6c6cd; font-size: 0.95em; }
+
+.orange-copy {
+    background-color: #3a2a1e;
+    color: #ffb37d;
+    border-radius: 8px;
+    padding: 4px 10px;
+    margin-top: 6px;
+}
+.orange-copy:hover, .orange-copy:focus { background-color: #523622; }
+
+.orange-open {
+    background-color: #2f2f35;
+    color: #f2f2f4;
+    border-radius: 10px;
+    padding: 8px;
+    margin-top: 10px;
+}
+.orange-open:hover, .orange-open:focus { background-color: #3b3b43; }

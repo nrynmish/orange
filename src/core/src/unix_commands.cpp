@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <string_view>
 #include <tether/i18n.hpp>
 #include <thread>
@@ -49,6 +50,20 @@ namespace tether {
         // --- Session and state ---
 
         Reply subscribe(const Request& request) {
+            // A client that names the events it wants gets those and nothing else, the opening snapshot included.
+            if (const auto events = request.args.find("events"); events != request.args.end() && events->is_array()) {
+                std::set<std::string> wanted;
+                for (const auto& name : *events)
+                    if (name.is_string())
+                        wanted.insert(name.get<std::string>());
+                if (!wanted.empty()) {
+                    const bool connection = wanted.contains("bt_connection_changed");
+                    register_local_subscriber(request.fd, std::move(wanted));
+                    if (connection)
+                        reply_with(request, build_bt_connection_status());
+                    return reply_with(request, build_protocol_info());
+                }
+            }
             register_local_subscriber(request.fd);
             reply_with(request, build_protocol_info());
             reply_with(request, build_local_state_snapshot());

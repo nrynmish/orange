@@ -60,6 +60,13 @@ namespace tether::bluetooth {
         // Set before start(); the supervisor thread reads it unguarded.
         void set_backfill_handler(BackfillFn on_backfill);
 
+        // Something the supervisor looks at changed: it looks now, not at its next tick. Safe from any thread.
+        void wake();
+
+        // The machine is back from suspend: every link and session is suspect, and no backoff from before counts.
+        // Safe from any thread.
+        void resumed();
+
         // Set before start(), like the backfill handler.
         void set_map_handler(MapFn on_map);
 

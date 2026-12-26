@@ -172,6 +172,15 @@ namespace tether {
             return result;
         }
 
+        // What enabling it left behind. systemctl refuses to disable a unit whose file is gone. A link to another copy,
+        // such as a package's, is not ours.
+        for (const auto& entry : fs::directory_iterator(unit.parent_path(), ec)) {
+            const fs::path link = entry.path() / unit.filename();
+            std::error_code link_error;
+            if (entry.path().extension() == ".wants" && fs::read_symlink(link, link_error) == unit)
+                fs::remove(link, link_error);
+        }
+
         result.changed = true;
         return result;
     }

@@ -1,4 +1,5 @@
 #include "tether/event_loop.hpp"
+#include <cerrno>
 #include <cstdint>
 #include <stdexcept>
 #include <sys/epoll.h>
@@ -8,7 +9,7 @@
 
 namespace tether {
 
-    EpollEventLoop::EpollEventLoop() : running_(false) {
+    EpollEventLoop::EpollEventLoop() {
         epoll_fd_ = epoll_create1(0);
         if (epoll_fd_ < 0) {
             throw std::runtime_error("Failed to create epoll file descriptor");
@@ -82,11 +83,10 @@ namespace tether {
     }
 
     void EpollEventLoop::run() {
-        running_ = true;
         const int MAX_EVENTS = 10;
         struct epoll_event events[MAX_EVENTS];
 
-        while (running_) {
+        while (!stopping_) {
             int n = epoll_wait(epoll_fd_, events, MAX_EVENTS, -1);
             if (n == -1) {
                 if (errno == EINTR)
@@ -105,8 +105,17 @@ namespace tether {
                 }
             }
         }
+        stopping_ = false;
     }
 
-    void EpollEventLoop::stop() { running_ = false; }
+    // Async-signal-safe: a signal handler calls this, on whichever thread the kernel picked, so an atomic store and a
+    // write() are all it may do. Without the write, epoll_wait() on the loop thread sleeps on.
+    void EpollEventLoop::stop() {
+        stopping_ = true;
+        const int saved = errno;
+        const uint64_t one = 1;
+        (void)!write(post_fd_, &one, sizeof(one));
+        errno = saved;
+    }
 
 } // namespace tether

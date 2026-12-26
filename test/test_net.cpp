@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <nlohmann/json.hpp>
 #include <tether/bluetooth/config.hpp>
 #include <tether/bluetooth/monitor.hpp>
 #include <tether/client.hpp>
@@ -8,7 +9,6 @@
 #include <tether/log.hpp>
 #include <tether/net.hpp>
 #include <tether/wayland.hpp>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -114,7 +114,7 @@ namespace {
     TEST(RuntimeDirTest, FallsBackToRunUserWhenXdgRuntimeDirIsUnset) {
         ScopedEnvVar unset("XDG_RUNTIME_DIR", "");
         const std::string run_user = "/run/user/" + std::to_string(getuid());
-        struct stat st{};
+        struct stat st {};
         if (lstat(run_user.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid())
             EXPECT_EQ(tether::get_runtime_dir(), run_user + "/tether");
         else
@@ -829,8 +829,7 @@ namespace {
         peer_addr.sin_port = 0;
         peer_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         socklen_t addrlen = sizeof(peer_addr);
-        if (bind(peer_fd, reinterpret_cast<sockaddr*>(&peer_addr), sizeof(peer_addr)) != 0 ||
-            listen(peer_fd, 1) != 0 ||
+        if (bind(peer_fd, reinterpret_cast<sockaddr*>(&peer_addr), sizeof(peer_addr)) != 0 || listen(peer_fd, 1) != 0 ||
             getsockname(peer_fd, reinterpret_cast<sockaddr*>(&peer_addr), &addrlen) != 0) {
             close(peer_fd);
             return outcome;
@@ -975,8 +974,7 @@ TEST(ShouldDialPeer, IsReciprocal) {
         for (const char* b : fps) {
             if (std::string(a) == b)
                 continue;
-            EXPECT_NE(tether::should_dial_peer(a, b, true), tether::should_dial_peer(b, a, true))
-                << a << " vs " << b;
+            EXPECT_NE(tether::should_dial_peer(a, b, true), tether::should_dial_peer(b, a, true)) << a << " vs " << b;
         }
     }
 }
@@ -1021,4 +1019,48 @@ TEST(PendingPairs, IgnoresJunkEntries) {
     raw["wrong_type"] = 42;
     EXPECT_TRUE(tether::prune_pending_pairs(raw, 1'700'000'000).empty());
     EXPECT_TRUE(tether::prune_pending_pairs(nlohmann::json::array(), 1).empty());
+}
+
+// A window that stopped reading must not hold the daemon up on every event, nor go on with a gap in what it was told.
+TEST(LocalSubscribers, OneThatStoppedReadingIsHungUpOn) {
+    int stuck[2], reading[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, stuck), 0);
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, reading), 0);
+    tether::register_local_subscriber(stuck[0]);
+    tether::register_local_subscriber(reading[0]);
+
+    const nlohmann::json event = {{"command", "clipboard_updated"}, {"content", std::string(32 * 1024, 'x')}};
+    char buffer[64 * 1024];
+    size_t received = 0;
+    bool hung_up = false;
+    for (int i = 0; i < 64 && !hung_up; ++i) {
+        tether::broadcast_local_event(event);
+        for (ssize_t n; (n = read(reading[1], buffer, sizeof(buffer))) > 0;)
+            received += static_cast<size_t>(n);
+        hung_up = send(stuck[0], "x", 1, MSG_NOSIGNAL) < 0 && errno == EPIPE;
+    }
+    EXPECT_TRUE(hung_up);
+    EXPECT_GT(received, 32u * 1024) << "the one that reads lost out";
+    EXPECT_EQ(send(reading[0], "x", 1, MSG_NOSIGNAL), 1);
+
+    for (int* pair : {stuck, reading}) {
+        tether::unregister_local_subscriber(pair[0]);
+        close(pair[0]);
+        close(pair[1]);
+    }
+}
+
+TEST(LocalSubscribers, OneThatPickedItsEventsHearsNoOthers) {
+    int pair[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair), 0);
+    tether::register_local_subscriber(pair[0], {"bt_notification_history_changed"});
+    tether::broadcast_local_event({{"command", "clipboard_updated"}, {"content", "secret"}});
+    tether::broadcast_local_event({{"command", "bt_message"}, {"body", "secret"}});
+    char buffer[4096];
+    EXPECT_LT(read(pair[1], buffer, sizeof(buffer)), 0);
+    tether::broadcast_local_event({{"command", "bt_notification_history_changed"}, {"unread", 1}});
+    EXPECT_GT(read(pair[1], buffer, sizeof(buffer)), 0);
+    tether::unregister_local_subscriber(pair[0]);
+    close(pair[0]);
+    close(pair[1]);
 }

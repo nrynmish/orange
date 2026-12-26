@@ -12,6 +12,10 @@ namespace tether::bluetooth {
     // pages the phone, which holds the radio and starves other Bluetooth audio.
     inline constexpr int PROFILE_ABSENT_BACKOFF_MAX_SECONDS = 300;
 
+    // How often obexd is asked whether an open session still exists. A failed listing and a change of the link ask at
+    // once, so this is for a session that ended with nobody using it.
+    inline constexpr int PROFILE_SESSION_CHECK_SECONDS = 10;
+
     // How long a MAP session the phone stopped answering is left alone before the next one is opened. obexd asks
     // the phone to disconnect and waits 10 seconds for an answer before it closes the channel, and the iPhone
     // refuses a second MAP session while the first is up. Doubles each time in a row it happens, because every
@@ -100,6 +104,10 @@ namespace tether::bluetooth {
         // Drops both sessions after a disconnect so the next tick reopens them.
         void reset();
 
+        // Asks obexd on the next tick whether the sessions are still there, instead of within
+        // PROFILE_SESSION_CHECK_SECONDS.
+        void check_sessions() { next_session_check_ = 0; }
+
         // Drops only the MAP session, for a caller that has found it dead while
         // the link itself is still up. The next tick reopens it.
         void drop_map();
@@ -132,6 +140,8 @@ namespace tether::bluetooth {
         bool map_retried_ = false;
         bool pbap_retried_ = false;
         int64_t next_attempt_ = 0;
+        int64_t next_session_check_ = 0;
+        bool link_was_up_ = false;
         int absent_backoff_ = 0;
         int silent_maps_ = 0;
         int64_t map_not_before_ = 0;

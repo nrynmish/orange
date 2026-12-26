@@ -36,6 +36,10 @@ namespace tether::bluetooth {
     // a report.
     bool is_content_key(const std::string& key);
 
+    // Whether an event describes link or pairing state. Everything else the daemon broadcasts carries message or
+    // notification content.
+    bool is_state_event(const std::string& command);
+
     // Appends a daemon event to the bounded diagnostic timeline, stamped with
     // milliseconds since the first recorded event.
     void record_diagnostic_event(const nlohmann::json& event);

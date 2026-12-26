@@ -28,6 +28,10 @@ namespace tether::bluetooth {
         void stop();
         bool running() const;
 
+        // `on_change` hears of every new snapshot, `on_resume` that the machine is back from suspend. Both run on the
+        // watcher thread. Set before start().
+        void set_hooks(std::function<void()> on_change, std::function<void()> on_resume);
+
         // Level-triggered eventfd, readable whenever the snapshot has changed.
         // Register with EpollEventLoop::addFd and call drain() from the callback.
         int event_fd() const;

@@ -120,10 +120,18 @@ namespace tether {
         spec.it_interval.tv_sec = 2;
         timerfd_settime(retry_fd_, 0, &spec, nullptr);
         debug::log(INFO, "WaylandContext: no display to sync the clipboard with yet: waiting for one.");
-        loop_.addFd(retry_fd_, [this](int fd) {
+        loop_.addFd(retry_fd_, [this, tries = 0](int fd) mutable {
             uint64_t ticks = 0;
             ssize_t ignored = read(fd, &ticks, sizeof(ticks));
             (void)ignored;
+            // A desktop on its way up is there within the first minutes. A machine without one is not worth asking
+            // every two seconds for good.
+            if (++tries == 90) {
+                itimerspec slower{};
+                slower.it_value.tv_sec = 15;
+                slower.it_interval.tv_sec = 15;
+                timerfd_settime(fd, 0, &slower, nullptr);
+            }
             if (raw_display_) {
                 // compositor is up but XWayland is missing.
                 if (setup_x11())
@@ -282,7 +290,9 @@ namespace tether {
         // Attach to event loop!
         int fd = wl_display_get_fd(raw_display_);
         loop_.addFd(fd, [this](int wfd) {
-            struct pollfd pfd{wfd, 0, 0};
+            struct pollfd pfd {
+                wfd, 0, 0
+            };
             if (poll(&pfd, 1, 0) == 1 && (pfd.revents & (POLLHUP | POLLERR))) {
                 debug::log(ERR, "WaylandContext: compositor hung up; waiting for the next one.");
                 disconnect();

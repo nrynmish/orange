@@ -15,6 +15,10 @@
 namespace tether {
 
     // Check if tetherd is already running. Exits if another instance holds the lock.
+    // What tetherd exits with when another one holds the runtime lock. The systemd unit does not restart on it.
+    inline constexpr int EXIT_ALREADY_RUNNING = 3;
+
+    // Takes the runtime lock or exits. $TETHER_LOCK_WAIT is how many seconds to wait for it, none by default.
     void ensure_single_instance();
     std::string get_runtime_dir();
     // $XDG_STATE_HOME/tether (or ~/.local/state/tether), created if absent.
@@ -30,7 +34,8 @@ namespace tether {
     void register_client_ssl(int fd, SSL* ssl, const std::string& fingerprint);
     void unregister_client_fd(int fd);
     void broadcast_message(const std::string& msg, int exclude_fd = -1);
-    void register_local_subscriber(int fd);
+    // `events` names the only events wanted, none meaning all of them.
+    void register_local_subscriber(int fd, std::set<std::string> events = {});
     void unregister_local_subscriber(int fd);
     // Invalid UTF-8 in the event is replaced: events carry names set by other devices.
     void broadcast_local_event(const nlohmann::json& event, int exclude_fd = -1);

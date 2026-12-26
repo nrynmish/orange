@@ -96,10 +96,17 @@ namespace tether::cli {
 
         fprintf(stdout, _("Installed %s\n"), result.path.c_str());
         fprintf(stdout,
-                _("\nTether does not enable it for you. To start the daemon now and on every login:\n\n"
+                _("\nTether does not enable it for you. To start the daemon now and with every desktop login:\n\n"
                   "systemctl --user daemon-reload\n"
                   "systemctl --user enable --now tetherd.service\n\n"
-                  "On a server you log out of, keep the user session alive too:\n\n"
+                  "To look after it, none of this needs sudo:\n\n"
+                  "systemctl --user status tetherd.service\n"
+                  "systemctl --user restart tetherd.service\n"
+                  "journalctl --user -u tetherd.service\n\n"
+                  "The daemon's own log is in $XDG_STATE_HOME/tether/tetherd.log, or "
+                  "~/.local/state/tether/tetherd.log.\n\n"
+                  "On a server with no desktop, start it at boot and keep it when you log out:\n\n"
+                  "systemctl --user add-wants default.target tetherd.service\n"
                   "loginctl enable-linger $USER\n"));
         return 0;
     }
@@ -121,7 +128,10 @@ namespace tether::cli {
         }
 
         fprintf(stdout, _("Removed %s\n"), result.path.c_str());
-        fprintf(stdout, _("\nRun 'systemctl --user daemon-reload' to forget it.\n"));
+        fprintf(stdout,
+                _("\nA daemon it started keeps running. To stop that and forget the unit:\n\n"
+                  "systemctl --user stop tetherd.service\n"
+                  "systemctl --user daemon-reload\n"));
         return 0;
     }
 

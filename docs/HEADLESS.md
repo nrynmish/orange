@@ -31,9 +31,15 @@ The distro packages install a `tetherd.service` user unit into
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now tetherd.service
+systemctl --user add-wants default.target tetherd.service
+systemctl --user start tetherd.service
 loginctl enable-linger $USER      # or the daemon dies with your SSH session
 ```
+
+On a desktop, `systemctl --user enable --now tetherd.service` is all it takes: the
+unit starts with the graphical session and stops with it. A server never reaches
+that session, which is why the first line above ties the daemon to
+`default.target` instead.
 
 `loginctl enable-linger` is the part people miss. Without it systemd tears the
 user session down when your last shell exits, and the daemon goes with it.
@@ -45,8 +51,9 @@ install that unit, so the CLI writes one pointed at wherever that build lives:
 tether service  # writes ~/.config/systemd/user/tetherd.service
 ```
 
-It never enables or starts anything: it prints the commands above and leaves the
-decision to you. `tether --uninstall-service` takes the unit back.
+It never enables or starts anything: it prints the commands and leaves the
+decision to you. `tether --uninstall-service` takes the unit back, along with the
+links that enabled it.
 
 Note the order. A client starts `tetherd` on its own when one is not already
 running, so if you have used the CLI at all there is probably a daemon up

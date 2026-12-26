@@ -757,12 +757,30 @@ TEST(ProfileSupervisor, ReopensOnlyTheSessionObexdDropped) {
     ops.gone.insert(sup.pbap_session());
     ops.pbap_error = "Timeout was reached";
 
-    sup.tick(1, true);
+    sup.tick(PROFILE_SESSION_CHECK_SECONDS, true);
     EXPECT_FALSE(sup.status().pbap_open);
     EXPECT_EQ(ops.pbap_attempts, 2) << "the dropped session is reopened at once";
     EXPECT_TRUE(sup.status().map_open);
     EXPECT_EQ(sup.map_session(), map);
     EXPECT_EQ(ops.map_attempts, 1);
+}
+
+// Asking obexd costs two D-Bus calls, so it is done now and then, and whenever there is a reason to doubt.
+TEST(ProfileSupervisor, AsksWhetherASessionIsLeftWhenThereIsReasonTo) {
+    FakeProfiles ops;
+    ProfileSupervisor sup(ops);
+    sup.tick(0, true, true);
+    ops.gone.insert(sup.map_session());
+
+    sup.tick(1, true, true);
+    EXPECT_EQ(ops.map_attempts, 1);
+    sup.check_sessions();
+    sup.tick(2, true, true);
+    EXPECT_EQ(ops.map_attempts, 2) << "a failed listing or a resume did not make it look";
+
+    ops.gone.insert(sup.map_session());
+    sup.tick(3, true, false);
+    EXPECT_EQ(ops.map_attempts, 3) << "the link going did not make it look";
 }
 
 TEST(ProfileSupervisor, DoesNothingUntilTheDeviceIsReady) {

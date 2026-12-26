@@ -147,6 +147,36 @@ namespace tether::ui {
 .tether-unread-dot { color: @theme_selected_bg_color; }
 .tether-card-action { padding: 2px 8px; }
 
+/* The Notifications Centre is dark on any theme, to match the top bar's preview. The theme's own colours cannot be
+   redefined for one page, so everything that would show them is named here. */
+.tether-app .tether-dark { background-color: #1c1c20; color: #f2f2f4; }
+.tether-app .tether-dark label, .tether-app .tether-dark image { color: #f2f2f4; text-shadow: none; -gtk-icon-shadow: none; }
+.tether-app .tether-dark .muted, .tether-app .tether-dark label.muted { color: #a9a9b2; opacity: 1; }
+.tether-app .tether-dark .tether-page-header { border-color: #313138; }
+.tether-app .tether-dark scrolledwindow, .tether-app .tether-dark viewport,
+.tether-app .tether-dark list, .tether-app .tether-dark stack { background-color: transparent; background-image: none; }
+.tether-app .tether-dark .tether-feed row { background-color: #26262b; border-color: #36363c; color: #f2f2f4; }
+.tether-app .tether-dark .tether-feed row:hover { background-color: #2b2b31; }
+.tether-app .tether-dark .tether-feed row:focus { border-color: #ff8a3d; }
+.tether-app .tether-dark .tether-list row:hover { background-color: #2b2b31; }
+.tether-app .tether-dark .tether-list row:selected label { color: #f2f2f4; }
+.tether-app .tether-dark .tether-list row:selected { background-color: #3a2a1e; border-color: #7a4a26; }
+.tether-app .tether-dark .tether-unread-dot { color: #ff8a3d; }
+.tether-app .tether-dark .tether-badge { background-color: #ff8a3d; color: #1b1b1f; }
+.tether-app .tether-dark .tether-thread-pane { background-color: #1c1c20; border-color: #313138; }
+.tether-app .tether-dark button {
+    background-color: #2f2f35; background-image: none; border-color: #3b3b43; color: #f2f2f4; box-shadow: none; text-shadow: none;
+}
+.tether-app .tether-dark button.flat { background-color: transparent; border-color: transparent; }
+.tether-app .tether-dark button:hover { background-color: #3b3b43; }
+.tether-app .tether-dark button:focus { border-color: #ff8a3d; }
+.tether-app .tether-dark button:checked { background-color: #523622; border-color: #7a4a26; }
+.tether-app .tether-dark button:disabled, .tether-app .tether-dark button:disabled label { color: #77777f; }
+.tether-app .tether-dark entry {
+    background-color: #26262b; background-image: none; border-color: #3b3b43; color: #f2f2f4; caret-color: #f2f2f4;
+}
+.tether-app .tether-dark entry:focus { border-color: #ff8a3d; }
+.tether-app .tether-dark entry selection { background-color: #ff8a3d; color: #1b1b1f; }
 .tether-dropzone {
     border: 2px dashed alpha(@theme_fg_color, 0.28);
     border-radius: 12px;

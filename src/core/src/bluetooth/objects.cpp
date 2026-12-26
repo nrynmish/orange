@@ -20,6 +20,9 @@ namespace tether::bluetooth {
         constexpr const char* IFACE_BATTERY = "org.bluez.Battery1";
         constexpr const char* UUID_ANCS_NOTIFICATION_SOURCE = "9fbf120d-6301-42d9-8c58-25e699a21dbd";
         constexpr const char* UUID_GAP_DEVICE_NAME = "00002a00-0000-1000-8000-00805f9b34fb";
+        // From the Device Information service. BlueZ keeps the GAP service to itself, so on most phones this is the one
+        // there is to read.
+        constexpr const char* UUID_MANUFACTURER_NAME = "00002a29-0000-1000-8000-00805f9b34fb";
 
         // Property lookup helpers. Every one tolerates a missing key or an
         // unexpected type.
@@ -420,6 +423,7 @@ namespace tether::bluetooth {
         GVariant* ifaces = nullptr;
         std::vector<std::string> ancs_char_paths;
         std::vector<std::string> gap_name_paths;
+        std::vector<std::string> maker_paths;
         g_variant_iter_init(&iter, dict);
         while (g_variant_iter_loop(&iter, "{&o@a{sa{sv}}}", &path, &ifaces)) {
             read_adapter(path, ifaces, out);
@@ -436,6 +440,8 @@ namespace tether::bluetooth {
                 ancs_char_paths.emplace_back(path);
             else if (iequals(uuid, UUID_GAP_DEVICE_NAME))
                 gap_name_paths.emplace_back(path);
+            else if (iequals(uuid, UUID_MANUFACTURER_NAME))
+                maker_paths.emplace_back(path);
             g_variant_unref(chr);
         }
         g_variant_unref(dict);
@@ -448,10 +454,13 @@ namespace tether::bluetooth {
                     device.ancs_notifying = true;
             }
         }
-        for (const auto& char_path : gap_name_paths) {
-            for (auto& device : out.devices) {
-                if (char_path.rfind(device.path + "/", 0) == 0)
-                    device.gap_name_path = char_path;
+        // Second best first, so the GAP name replaces it.
+        for (const auto* paths : {&maker_paths, &gap_name_paths}) {
+            for (const auto& char_path : *paths) {
+                for (auto& device : out.devices) {
+                    if (char_path.rfind(device.path + "/", 0) == 0)
+                        device.gap_name_path = char_path;
+                }
             }
         }
 

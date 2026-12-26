@@ -1,56 +1,67 @@
-![Tether: an iPhone linked to the tetherd Linux daemon over Wi-Fi and Bluetooth LE, providing file transfer, clipboard sync, messages, contacts, and notifications](docs/img/tether_header.png)
+# ORANGE
 
-# Tether
+> A personal Linux–iPhone continuity ecosystem
 
-> Bridge your iPhone to the Linux Wayland desktop
+**ORANGE** connects an iPhone to a Linux desktop, for people who carry one and work on the other. It brings the
+iPhone's notifications, messages, contacts and one-time SMS codes to the desktop over Bluetooth, and shares the
+clipboard and files over Wi-Fi.
 
-**Tether** aims to support all of the [Apple Continuity](https://www.apple.com/macos/continuity/) features on Linux that are technically possible. If you've migrated away from macOS but still carry an iPhone, Tether provides the missing ecosystem integration.
+It is a personal project, built on the open-source [Tether](https://github.com/zackb/tether) by Zack Bartel. The
+programs, services and packages keep their original names, such as `tether`, `tetherd` and `tether-gtk`, and so do the
+app windows and the iPhone app. See [Attribution](#attribution).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[![Get the Firefox Add-on](https://img.shields.io/badge/Firefox-Add--on-orange.svg)](https://addons.mozilla.org/en-US/firefox/addon/tether-browser-extension/)
-
-[![Get the Thunderbird / Betterbird Add-on](https://img.shields.io/badge/Thunderbird-Add--on-orange.svg)](https://addons.thunderbird.net/en-US/thunderbird/addon/tether-mail-extension/)
-
-[![Download on the App Store](https://developer.apple.com/assets/elements/badges/download-on-the-app-store.svg)](https://apps.apple.com/us/app/tether-linux-companion/id6762097135)
-
-[![Arch Linux](https://github.com/zackb/tether/actions/workflows/arch.yml/badge.svg?branch=main)](https://github.com/zackb/tether/actions/workflows/arch.yml)
-[![Fedora](https://github.com/zackb/tether/actions/workflows/fedora.yml/badge.svg?branch=main)](https://github.com/zackb/tether/actions/workflows/fedora.yml)
-[![Debian](https://github.com/zackb/tether/actions/workflows/debian.yml/badge.svg?branch=main)](https://github.com/zackb/tether/actions/workflows/debian.yml)
-[![Ubuntu](https://github.com/zackb/tether/actions/workflows/ubuntu.yml/badge.svg?branch=main)](https://github.com/zackb/tether/actions/workflows/ubuntu.yml)
-
-![The Tether desktop app's Messages view: a conversation list on the left and an open conversation with sent and received messages on the right](docs/img/messages.webp)
-
-[![GitHub Trending Repository of the Day](https://api.star-history.com/badge?repo=zackb/tether&type=trending&theme=dark)](https://www.star-history.com/zackb/tether)
-
 ## Features
 
-| Feature | Status |
-|---------|--------|
-| **Clipboard Sync** | ✅ Stable |
-| **File Transfer** | ✅ Stable |
-| **iOS App** | ✅ Stable |
-| **Browser Extension** | ✅ Stable |
-| **Mail Extension** | ✅ Stable |
-| **Messages (SMS/iMessage)** | ✅ Stable |
-| **Notification Mirroring** | ✅ Stable |
-| **Phone Calls** (PipeWire only) | 🧪 Beta |
-| **AirPods** (opt-in) | 🧪 Beta |
-| **Continuity Camera** (PipeWire only) | 🧪 Alpha |
+- **Working**: seen working with our own iPhone.
+- **Implemented**: the code is complete, but not yet confirmed with our own iPhone.
+- **Experimental**: incomplete, unreliable, or dependent on hardware or software that many machines lack.
+
+Our test setup is Ubuntu 24.04, GNOME 46 and BlueZ 5.72, with an iPhone on iOS 18.1.1.
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| **Contacts and recent calls** | Working | Read over Bluetooth |
+| **Messages (SMS/iMessage)** | Implemented | Receiving has worked here; replying and recent reconnection fixes are unconfirmed |
+| **SMS OTP extraction** | Implemented | Codes are kept in the Notifications Centre with a Copy code button |
+| **Notifications Centre** | Implemented | Searchable history, encrypted on disk by default |
+| **Background service** | Implemented | systemd user service; tested here without a full logout or suspend |
+| **Clipboard sync** | Implemented | Needs the iPhone app |
+| **File transfer** | Implemented | Needs the iPhone app |
+| **Browser and mail extensions** | Implemented | One-time code autofill |
+| **Notification mirroring** | Experimental | Has connected on our iPhone, but not reliably |
+| **GNOME top-bar icon** | Experimental | GNOME Shell 46; tested with a simulated iPhone only |
+| **Phone calls** | Experimental | Needs PipeWire 1.4+ or BlueZ 5.87+; does not work on stock Ubuntu 24.04 |
+| **AirPods** (opt-in) | Experimental | |
+| **Continuity Camera** (PipeWire only) | Experimental | Needs the iPhone app |
+
+The full assessment is in the [capability audit](docs/orange/ORANGE_CAPABILITY_AUDIT.md), which predates the
+Notifications Centre, SMS OTP, background service and top-bar work.
 
 ### Clipboard Sync
-Text copied on your Linux desktop appears instantly on your iPhone, and vice versa.
+Text copied on your Linux desktop goes to the iPhone while its app is open. iOS does not let an app read the clipboard in the background, so to send the other way, press Send in the app or use the share sheet.
 
 To share only on demand, turn off **Share the clipboard automatically** in Settings and bind `tether share` to a key, e.g. Hyprland: `bind = SUPER SHIFT, C, exec, tether share`.
 
 ### File Transfer
-Drag and drop files from Linux directly into the iPhone app, or receive files automatically to your `$XDG_DOWNLOAD_DIR` (~/Downloads).
+Drag and drop files from Linux directly into the iPhone app, or receive files from the iPhone in your `$XDG_DOWNLOAD_DIR` (~/Downloads).
 
 ### Messages and Notifications
-Read and reply to SMS and iMessage conversations, and see notifications from any app on the phone, on the Linux desktop.
+Read and reply to SMS and iMessage conversations, and see notifications from the phone's apps, on the Linux desktop.
+
+The Notifications Centre keeps a searchable history grouped by app, with unread counts. One-time codes received by SMS
+are listed there too, with a **Copy code** button, and stay in Messages.
+
+![The desktop app's Messages view: a conversation list on the left and an open conversation with sent and received messages on the right](docs/img/messages.webp)
+
+### Background Service and GNOME Top Bar
+`tetherd` can run as a systemd user service that starts with the desktop session and recovers from crashes. On GNOME
+Shell 46, a top-bar icon shows the unread count, previews recent notifications on hover, and copies SMS codes, without
+the main window open. See [Background service and GNOME top bar](docs/orange/BACKGROUND_SERVICE_AND_TOP_BAR.md).
 
 ### Device Pairing
-There are two ways tether communicates with the iPhone:
+There are two ways ORANGE communicates with the iPhone:
 - WiFi: for clipboard sync, file transfer, and OTP handling
 - Bluetooth: for Messages, Notifications, and Calls
 
@@ -59,6 +70,8 @@ You can use either or both, depending on your needs.
 Connections run over TLS 1.2 and both sides present a self-signed X.509 certificate.
 
 ### Phone Calls
+This needs PipeWire 1.4+ or BlueZ 5.87+. See [the upgrade options](docs/orange/HFP_UPGRADE.md) for Ubuntu 24.04.
+
 Place, answer and end calls on the iPhone from the desktop, complete with caller ID and the phone's carrier and signal. 
 Recent calls from the iPhone are listed with a button to call back, and the iPhone's favorites are starred at the top of Contacts. These need **Phone Recents** and **Phone Favorites** turned on under the iPhone's Bluetooth settings for this computer.
 
@@ -76,7 +89,7 @@ Use the iPhone as a webcam. Open the Camera tab in the iOS app and tap **Start S
 - **Apps that only use V4L2** (such as native Zoom and Discord): try `pw-v4l2 <app>`, or set up a webcam device as in `man tetherd`.
 
 ### OTP Handling
-Streamline two-factor authentication across your devices:
+One-time codes reach the desktop in several ways:
 - iOS Share Extension: Send OTP codes from your iPhone to your Linux clipboard.
 - Thunderbird Addon: Automatically parse OTP codes from incoming email messages.
 - Browser Extension: Autofill OTP codes into login forms from the iOS app or the mail extension.
@@ -85,90 +98,77 @@ Streamline two-factor authentication across your devices:
 ### Browser & Mail Extensions
 A unified WebExtension that works in Thunderbird/Betterbird and Firefox/Chromium browsers:
 
-- **Thunderbird/Betterbird:** Detects OTP codes in incoming emails (verification codes, 2FA messages) and copies them to the clipboard or sends them to the Tether daemon for vault storage
-- **Firefox/Chromium:** Autofills OTP codes into login forms by retrieving secrets from the Tether vault, with one-click verification for sites using TOTP-based 2FA
+- **Thunderbird/Betterbird:** Detects OTP codes in incoming emails (verification codes, 2FA messages) and copies them to the clipboard or sends them to the `tetherd` daemon for vault storage
+- **Firefox/Chromium:** Autofills OTP codes into login forms by retrieving them from the daemon's vault, with one-click verification for sites using TOTP-based 2FA
 
 The extension communicates with `tetherd` via native messaging. This allows users to autofill OTP codes into websites when the email arrives. 
 
 ## Installation
 
-### iOS App
-- Get the app: [Tether - Linux Companion](https://apps.apple.com/us/app/tether-linux-companion/id6762097135)
+### Build from Source
+
+ORANGE has no packaged releases, so build it from this repository. Its work is on the `orange/development` branch.
+
+On Debian/Ubuntu:
+
+```bash
+sudo apt install build-essential cmake ninja-build pkg-config git \
+    libwayland-dev libavahi-client-dev libssl-dev libsecret-1-dev \
+    libglib2.0-dev libgtk-3-dev libgtk-layer-shell-dev libnotify-dev \
+    libncurses-dev libavcodec-dev libpipewire-0.3-dev npm zip
+```
+
+On Fedora:
+
+```bash
+sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config git \
+    wayland-devel avahi-devel openssl-devel libsecret-devel \
+    glib2-devel gtk3-devel gtk-layer-shell-devel libnotify-devel \
+    ncurses-devel npm zip
+```
+
+```bash
+# Clone the repository
+git clone -b orange/development https://github.com/nrynmish/orange.git
+cd orange
+
+# Build
+make release
+
+# Install the daemon, cli, GTK app, and terminal UI
+make install
+```
+
+`make install` uses `sudo` and installs under `/usr`. If you already have the upstream `tether` package, remove it first:
+both install the same files.
+
+Then start the daemon now and at every desktop login:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now tetherd.service
+```
+
+On GNOME Shell 46, add the top-bar icon, then log out and back in:
+
+```bash
+make shell-extension
+```
+
+### iPhone App
+Clipboard sync, file transfer and the camera need the iPhone app. ORANGE has no iPhone app of its own; it works with the
+upstream one:
+- App Store: [Tether - Linux Companion](https://apps.apple.com/us/app/tether-linux-companion/id6762097135)
+
+The app's source in this repository targets iOS 26.1 and later, so an older iPhone may not be able to install it.
+Bluetooth features, such as messages and contacts, do not need the app.
 
 ### Browser Extension
-- Firefox: [Tether Browser Extension](https://addons.mozilla.org/en-US/firefox/addon/tether-browser-extension/)
+- Firefox: [Tether Browser Extension](https://addons.mozilla.org/en-US/firefox/addon/tether-browser-extension/), published by upstream
 - Google Chrome / Chromium: [Build and install locally](extension/README.md#local-chrome--chromium-installation).
 
 ### Mail Extension
-- Thunderbird: [Tether Mail Extension](https://addons.thunderbird.net/en-US/thunderbird/addon/tether-mail-extension/)
-
-### Arch Linux
-
-```bash
-yay -S tether
-```
-
-### Fedora
-
-```bash
-sudo dnf copr enable zackb/tether
-sudo dnf install tether
-```
-
-Update with `dnf upgrade`. 
-
-On Fedora Atomic (Silverblue, Kinoite, Bazzite):
-
-```bash
-curl -fsSL "https://copr.fedorainfracloud.org/coprs/zackb/tether/repo/fedora-$(rpm -E %fedora)/zackb-tether-fedora-$(rpm -E %fedora).repo" \
-  | sudo tee /etc/yum.repos.d/zackb-tether.repo
-rpm-ostree install tether
-```
-
-### Debian / Ubuntu
-
-Download the `.deb` for your release (`~ubuntu24.04`, `~ubuntu26.04` or `~debian13`) from the
-[releases page](https://github.com/zackb/tether/releases), then:
-
-```bash
-sudo apt install ./tether_*.deb
-```
-
-### AppImage
-
-One file, no install, for distros without a package and for immutable systems.
-Download `tether-<version>-<arch>.AppImage` from the
-[releases page](https://github.com/zackb/tether/releases), then:
-
-```bash
-chmod +x tether-*.AppImage
-./tether-*.AppImage                              # the GTK app
-./tether-*.AppImage --bt-setup                   # the CLI, same binary
-./tether-*.AppImage --install-extension-host     # if you use the browser or mail extension
-```
-
-The iPhone Bluetooth features need one-time system setup the AppImage cannot do for you.
-`--bt-setup` prints the commands for this machine.
-
-Requires glibc 2.38 and libstdc++ from GCC 13 (Fedora 39+, Ubuntu 23.10+, Debian 13+, Arch).
-
-### Flatpak
-
-```bash
-flatpak install --user https://zackb.github.io/tether/tether.flatpakref
-flatpak update                                                              # new releases, or use your software center
-flatpak run io.github.zackb.tether                                          # the GTK app
-flatpak run --command=tether io.github.zackb.tether --bt-setup              # the CLI
-flatpak run --command=tether io.github.zackb.tether --install-extension-host
-```
-
-Clipboard sync will most likely not work as it is a privileged protocol (`data-control`).
-Use the AppImage instead if you want clipboard sync.
-
-Installed from a `.flatpak` bundle before? Run `flatpak uninstall io.github.zackb.tether` first.
-
-For offline installs, the [releases page](https://github.com/zackb/tether/releases) has
-`tether-<version>-<arch>.flatpak` bundles. They don't update.
+- Thunderbird: [Tether Mail Extension](https://addons.thunderbird.net/en-US/thunderbird/addon/tether-mail-extension/), published by upstream
 
 ### Nix
 
@@ -181,7 +181,7 @@ nix develop
 make test
 ```
 
-Build or run Tether directly from the flake:
+Build or run ORANGE directly from the flake:
 
 ```console
 nix build
@@ -196,7 +196,7 @@ Bare `nix run` launches `tether-gtk`. The named app outputs are `tether` (CLI),
 
 #### Use the package in NixOS
 
-After adding Tether as a flake input, install its package directly:
+After adding this repository as a flake input named `tether`, install its package directly:
 
 ```nix
 environment.systemPackages = [
@@ -242,7 +242,7 @@ programs.tether = {
 };
 ```
 
-Base enablement installs Tether and registers its native messaging hosts; it
+Base enablement installs the programs and registers its native messaging hosts; it
 does not start a daemon. Starting tetherd at login is opt-in, and a client
 starts it on demand otherwise. With `service.enable`, a rebuild does not
 restart a running daemon: the new one starts at the next login, or after
@@ -264,37 +264,83 @@ See [docs/CONTAINER.md](docs/CONTAINER.md) for prerequisites, Compose setup,
 security considerations and the real-iPhone acceptance checklist. No registry
 image is published by this setup.
 
-### Build from Source
+### Upstream Tether Packages
 
-On Debian/Ubuntu:
+These install **upstream Tether, not ORANGE**. They do not include the changes made here, such as the Notifications
+Centre, SMS OTP entries and the top-bar icon.
 
-```bash
-sudo apt install build-essential cmake ninja-build pkg-config git \
-    libwayland-dev libavahi-client-dev libssl-dev libsecret-1-dev \
-    libglib2.0-dev libgtk-3-dev libgtk-layer-shell-dev libnotify-dev \
-    libncurses-dev libavcodec-dev libpipewire-0.3-dev npm zip
-```
+<details>
+<summary>Arch, Fedora, Debian/Ubuntu, AppImage and Flatpak</summary>
 
-On Fedora:
+#### Arch Linux
 
 ```bash
-sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config git \
-    wayland-devel avahi-devel openssl-devel libsecret-devel \
-    glib2-devel gtk3-devel gtk-layer-shell-devel libnotify-devel \
-    ncurses-devel npm zip
+yay -S tether
 ```
+
+#### Fedora
 
 ```bash
-# Clone the repository
-git clone https://github.com/zackb/tether.git
-cd tether
-
-# Build and test
-make release
-
-# Install the daemon, cli, GTK app, and terminal UI
-make install
+sudo dnf copr enable zackb/tether
+sudo dnf install tether
 ```
+
+Update with `dnf upgrade`.
+
+On Fedora Atomic (Silverblue, Kinoite, Bazzite):
+
+```bash
+curl -fsSL "https://copr.fedorainfracloud.org/coprs/zackb/tether/repo/fedora-$(rpm -E %fedora)/zackb-tether-fedora-$(rpm -E %fedora).repo" \
+  | sudo tee /etc/yum.repos.d/zackb-tether.repo
+rpm-ostree install tether
+```
+
+#### Debian / Ubuntu
+
+Download the `.deb` for your release (`~ubuntu24.04`, `~ubuntu26.04` or `~debian13`) from the
+[releases page](https://github.com/zackb/tether/releases), then:
+
+```bash
+sudo apt install ./tether_*.deb
+```
+
+#### AppImage
+
+One file, no install, for distros without a package and for immutable systems.
+Download `tether-<version>-<arch>.AppImage` from the
+[releases page](https://github.com/zackb/tether/releases), then:
+
+```bash
+chmod +x tether-*.AppImage
+./tether-*.AppImage                              # the GTK app
+./tether-*.AppImage --bt-setup                   # the CLI, same binary
+./tether-*.AppImage --install-extension-host     # if you use the browser or mail extension
+```
+
+The iPhone Bluetooth features need one-time system setup the AppImage cannot do for you.
+`--bt-setup` prints the commands for this machine.
+
+Requires glibc 2.38 and libstdc++ from GCC 13 (Fedora 39+, Ubuntu 23.10+, Debian 13+, Arch).
+
+#### Flatpak
+
+```bash
+flatpak install --user https://zackb.github.io/tether/tether.flatpakref
+flatpak update                                                              # new releases, or use your software center
+flatpak run io.github.zackb.tether                                          # the GTK app
+flatpak run --command=tether io.github.zackb.tether --bt-setup              # the CLI
+flatpak run --command=tether io.github.zackb.tether --install-extension-host
+```
+
+Clipboard sync will most likely not work as it is a privileged protocol (`data-control`).
+Use the AppImage instead if you want clipboard sync.
+
+Installed from a `.flatpak` bundle before? Run `flatpak uninstall io.github.zackb.tether` first.
+
+For offline installs, the [releases page](https://github.com/zackb/tether/releases) has
+`tether-<version>-<arch>.flatpak` bundles. They don't update.
+
+</details>
 
 ## Quick Start
 1. On Linux, launch the GTK app (tether-gtk) or run the CLI to pair your iPhone.
@@ -319,8 +365,8 @@ make install
    tether bt setup
    ```
 
-   Tether never applies these itself: they change how the machine behaves over
-   Bluetooth outside of Tether, so running them is your call. The same steps
+   ORANGE never applies these itself: they change how the machine behaves over
+   Bluetooth outside of ORANGE, so running them is your call. The same steps
    appear in the GTK app's Devices page, with a "Copy commands" button.
 
    *If* you have more than one Bluetooth controller, pick the one to use. Default is the first powered one.
@@ -346,14 +392,15 @@ make install
    take a few minutes to appear; "Show iPhone Permissions" in the GTK app
    re-advertises so they show up again.
 
-
 ### No desktop on the machine?
 
 The daemon does not need a Wayland session. Everything but clipboard sync works
 over SSH, pairing included:
 
 ```bash
-systemctl --user enable --now tetherd.service  # portable build? tether service first
+systemctl --user add-wants default.target tetherd.service  # portable build? tether service first
+systemctl --user start tetherd.service
+loginctl enable-linger $USER                   # keep it running after you log out
 tether pending                                 # the pairing requests waiting, with fingerprints
 tether accept 9a4f21...
 tether status                                  # devices, links, and recent transfers
@@ -371,7 +418,7 @@ forget, `:q` to quit. Press `?` for the full list.
 
 ### Alternative web UI
 
-The [tether-web project](https://github.com/napisani/tether-web) provides a lightweight browser interface for running Tether without a desktop session. It runs `tetherd` in headless mode and lets you pair and manage a Bluetooth-connected iPhone from a browser.
+The [tether-web project](https://github.com/napisani/tether-web) provides a lightweight browser interface for running upstream Tether without a desktop session. It is a separate project, and we have not tried it with ORANGE. It runs `tetherd` in headless mode and lets you pair and manage a Bluetooth-connected iPhone from a browser.
 
 This setup is useful for homelabs and headless Linux servers where a full GTK desktop is not available. The iPhone must remain within Bluetooth range of the Linux host. The current interface focuses on guided pairing and connection status.
 
@@ -380,7 +427,7 @@ This setup is useful for homelabs and headless Linux servers where a full GTK de
 ```mermaid
 flowchart LR
   subgraph phone["iPhone"]
-    app["Tether app<br/>+ share extension"]
+    app["iPhone app<br/>+ share extension"]
     ios["iOS<br/>MAP · PBAP · ANCS · HFP"]
   end
   peer["Other PC<br/>(tetherd)"]
@@ -419,7 +466,7 @@ flowchart LR
 
 3. **`tether-gtk`**: An application for Linux that provides a graphical interface to manage devices, send files, trigger clipboard sync, read and reply to iPhone messages, see mirrored notifications, and monitor connection status. **`tether-tui`** does the same in a terminal.
 
-4. **iPhone App**: Discovers the daemon via Bonjour/mDNS, utilizing Apple's `Network.framework` for secure TLS negotiation. Not required for SMS/iMessage and notification mirroring, which use Bluetooth.
+4. **iPhone App**: The upstream Tether companion app. Discovers the daemon via Bonjour/mDNS, utilizing Apple's `Network.framework` for secure TLS negotiation. Not required for SMS/iMessage and notification mirroring, which use Bluetooth.
 
 5. **Browser/Mail Extension**: WebExtension that interfaces with the daemon via native messaging. Use with Thunderbird/Betterbird and Firefox or Chromium-based browsers.
 
@@ -459,10 +506,13 @@ Known not to work: Realtek RTL8761BU dongles such as the TP-Link UB500 ([#255](h
 - `ffmpeg` (libavcodec) and `pipewire` (for Continuity Camera; turn off with `-DTETHER_CAMERA=OFF`)
 
 #### Bluetooth (for Messages and Notifications)
-- BlueZ 5.86+ must be running with experimental bearer API. `tether bt setup`
+- BlueZ 5.86+ with its experimental bearer API is recommended. `tether bt setup`
   prints the command that enables it on this machine. Do this **before** pairing.
+- Older BlueZ: messages and contacts work, and ORANGE adds support for BlueZ 5.72, as shipped with
+  Ubuntu 24.04. Notification mirroring there is experimental.
 - A controller with BR/EDR, LE, and advertising support.
-- Notification mirroring does not work on iOS 18 and earlier.
+- Upstream says notification mirroring does not work on iOS 18 and earlier. It has connected on
+  our iPhone with iOS 18.1.1, but not reliably, so do not count on it.
 
 #### Network ports
 
@@ -520,7 +570,7 @@ tether bt setup
 
 ## Accessibility
 
-Tether should work for everyone. The desktop app is built to work with the Orca screen reader, keyboard-only use, and the system's text scaling. The iOS app is built to work with VoiceOver and Reduce Motion.
+ORANGE should work for everyone. The desktop app is built to work with the Orca screen reader, keyboard-only use, and the system's text scaling. The iOS app is built to work with VoiceOver and Reduce Motion.
 
 Keyboard shortcuts in the desktop app:
 
@@ -535,11 +585,11 @@ Keyboard shortcuts in the desktop app:
 | Ctrl+W | Close window |
 | Ctrl+Q | Quit |
 
-If something can't be reached with the keyboard, is read wrongly by a screen reader, or is hard to see, please [open an issue](https://github.com/zackb/tether/issues). Those reports are bugs.
+If something can't be reached with the keyboard, is read wrongly by a screen reader, or is hard to see, that is a bug.
 
 The manual checks run before a release are in [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md).
 
-Colors come from your GTK theme. You can override tether specific elements in `~/.config/gtk-3.0/gtk.css` and restart the app.
+Colors come from your GTK theme. You can override the app's own elements in `~/.config/gtk-3.0/gtk.css` and restart the app.
 
 Example:
 
@@ -549,22 +599,31 @@ Example:
 .tether-bubble label { font-family: "Inter"; }
 ```
 
-
 ## Security
 
-Report security findings privately through
-[GitHub Security Advisories](https://github.com/zackb/tether/security/advisories/new),
-not a public issue. See [SECURITY.md](.github/SECURITY.md).
+Do not post security findings in public.
 
-## Acknowledgements
+If upstream Tether is affected too, report it privately through its
+[GitHub Security Advisories](https://github.com/zackb/tether/security/advisories/new), as described in
+[SECURITY.md](.github/SECURITY.md). For something only in ORANGE, contact the
+[repository owner](https://github.com/nrynmish) privately. This fork has no private reporting form yet.
+
+## Attribution
+
+ORANGE is based on [Tether](https://github.com/zackb/tether) by Zack Bartel and its contributors, who created the
+daemon, desktop apps, iPhone app and browser extensions it builds on. ORANGE is an independent fork, not affiliated with
+or endorsed by the upstream project.
+
+### Acknowledgements
+
+Carried over from upstream Tether:
+
 * [ancs4linux](https://github.com/pzmarzly/ancs4linux) for pioneering the ANCS notifications technique.
 * [iphonebridge](https://github.com/gabrielmeir53/iphonebridge) for the research on MAP Messages.
 * [BlueFerry](https://github.com/erikwb/blueferry) for the [gold mine](https://github.com/erikwb/blueferry/blob/main/PROTOCOL.md).
 * [@orychalk](https://github.com/orychalk) for many many feature ideas, bug reports, beta testing.
 
-
-Contributions are welcome!
-
 ## License
 
-Tether is licensed under the [MIT License](LICENSE).
+ORANGE is distributed under the [MIT License](LICENSE), as is Tether. The original copyright notice,
+Copyright (c) 2026 Zack Bartel, is kept in that file.

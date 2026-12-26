@@ -321,4 +321,25 @@ namespace tether::bluetooth {
         return {LinkState::Established, *holder};
     }
 
+    HandsFreeLink HandsFreeLinkProbe::look(const BluezObjects& objects,
+                                           const std::string& address,
+                                           int64_t now,
+                                           const fs::path& proc) {
+        std::string seen = address;
+        for (const auto& device : objects.devices)
+            if (device.connected)
+                seen += "\n" + device.path + (device.classic_link_up() ? " up" : " down") +
+                        (has_headset_profile(device) ? " headset" : "");
+        std::ifstream table(proc / "net" / "rfcomm");
+        seen.append("\n").append(std::istreambuf_iterator<char>(table), std::istreambuf_iterator<char>());
+
+        // An answer of "cannot tell" is not worth keeping.
+        if (seen != seen_ || now >= next_scan_ || link_.state == LinkState::Unknown) {
+            seen_ = std::move(seen);
+            next_scan_ = now + RESCAN_SECONDS;
+            link_ = detect_hands_free_link(objects, address, proc);
+        }
+        return link_;
+    }
+
 } // namespace tether::bluetooth

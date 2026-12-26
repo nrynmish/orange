@@ -14,6 +14,7 @@
 #include "tether/bluetooth/pairing.hpp"
 #include "tether/bluetooth/pbap_session.hpp"
 #include "tether/bluetooth/removed_threads.hpp"
+#include "tether/bluetooth/supervisor_pace.hpp"
 #include "tether/log.hpp"
 #include "tether/net.hpp"
 #include "tether/secret_store.hpp"
@@ -28,6 +29,9 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace tether::bluetooth {
 
@@ -317,8 +321,6 @@ namespace tether::bluetooth {
         // which also has ANCS and the bearer supervisor. Needs cap to keep the
         // first listing of a full mailbox from stalling all of it
         constexpr size_t MESSAGE_BODY_FETCH_MAX = 20;
-        constexpr int SUPERVISOR_TICK_SECONDS = 1;
-
         // How often to look for the program holding the hands-free link.
         constexpr int HANDS_FREE_LINK_SECONDS = 5;
 
@@ -393,6 +395,21 @@ namespace tether::bluetooth {
         std::condition_variable wake;
         // Set under `mutex` when the ANCS client has something to process before the next tick.
         bool ancs_pending = false;
+        // Set under `mutex` when a tick is wanted before the next one is due.
+        bool tick_wanted = false;
+        std::atomic<bool> resume_pending{false};
+        // When something last changed, on seconds_running()'s clock. Supervisor thread only.
+        int64_t last_activity = 0;
+        void request_tick() {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                tick_wanted = true;
+            }
+            wake.notify_all();
+        }
+        void recover_from_suspend();
+        // How long the supervisor may sleep now.
+        int tick_seconds(int64_t now) const;
 
         // Serializes start/stop/set_device
         std::mutex lifecycle;
@@ -423,6 +440,8 @@ namespace tether::bluetooth {
         // service. -1 whenever that is not the case.
         int64_t ancs_absent_since = -1;
         uint64_t le_drops_seen = 0;
+        bool ancs_le_was_up = false;
+        bool ancs_classic_was_up = false;
         int map_failures = 0;
         int64_t next_message_poll = 0;
         // The profile supervisor's count for the session followed here, 0 for none.
@@ -457,6 +476,7 @@ namespace tether::bluetooth {
         std::shared_ptr<TelephonyClient> telephony;
         // Says whether call control could work while it is off. Supervisor thread only, like the two below.
         std::unique_ptr<TelephonyClient> call_support;
+        HandsFreeLinkProbe hands_free_probe;
         HandsFreeLink hands_free_link;
         int64_t next_link_check = 0;
         std::string logged_hands_free;
@@ -539,7 +559,8 @@ namespace tether::bluetooth {
         // last one published. The supervisors report their own internal
         // transitions as changes, and most of those are invisible in the payload,
         // so without this a subscriber receives the same status every second.
-        void publish();
+        // Returns whether it did.
+        bool publish();
 
         // Guards everything below. publish() is reached from the supervisor
         // thread and from the ANCS readiness callback on the GLib thread, and
@@ -552,7 +573,7 @@ namespace tether::bluetooth {
     const HandsFreeLink& ConnectionState::follow_hands_free_link() {
         if (const int64_t now = seconds_running(); now >= next_link_check) {
             next_link_check = now + HANDS_FREE_LINK_SECONDS;
-            hands_free_link = detect_hands_free_link(monitor->snapshot(), address);
+            hands_free_link = hands_free_probe.look(monitor->snapshot(), address, now);
         }
         return hands_free_link;
     }
@@ -590,19 +611,20 @@ namespace tether::bluetooth {
         current_status = std::move(payload);
     }
 
-    void ConnectionState::publish() {
+    bool ConnectionState::publish() {
         if (!on_change)
-            return;
+            return false;
 
         nlohmann::json payload;
         {
             std::lock_guard<std::mutex> lock(status_mutex);
             if (current_status.is_null() || current_status == last_published)
-                return;
+                return false;
             payload = current_status;
             last_published = payload;
         }
         on_change(payload);
+        return true;
     }
 
     nlohmann::json to_json(const BearerStatus& bearer, const ProfileStatus& profiles) {
@@ -715,6 +737,8 @@ namespace tether::bluetooth {
             profiles->drop_map();
             report_map(std::nullopt);
         }
+        // One failure may only mean the session is gone.
+        profiles->check_sessions();
         return false;
     }
 
@@ -879,10 +903,17 @@ namespace tether::bluetooth {
         else
             debug::log(INFO, "bluetooth: favorites unavailable: {}", err);
 
-        std::lock_guard<std::mutex> lock(g_messages_mutex);
-        contact_store().set(std::move(contacts));
-        save_contacts(contact_store());
-        debug::log(INFO, "bluetooth: pulled {} contacts, {} favorites", contact_store().size(), favorites.size());
+        {
+            std::lock_guard<std::mutex> lock(g_messages_mutex);
+            contact_store().set(std::move(contacts));
+            save_contacts(contact_store());
+            debug::log(INFO, "bluetooth: pulled {} contacts, {} favorites", contact_store().size(), favorites.size());
+        }
+        // The phonebook's text, vCards and encrypted copy are gone by now, and nothing this size comes again for as
+        // long as the session lasts. glibc keeps the pages unless asked.
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
     }
 
     // Re-pulls recent calls when stale. Clearing the flag before the pull means a
@@ -994,6 +1025,12 @@ namespace tether::bluetooth {
             le_drops_seen = drops;
             client->drop_session("LE link dropped");
         }
+        // Either transport can carry ANCS, and a link that just came up is worth an attempt whatever the backoff says.
+        const bool classic_up = bearers->status().classic_connected;
+        if ((le_up && !ancs_le_was_up) || (classic_up && !ancs_classic_was_up))
+            client->link_changed();
+        ancs_le_was_up = le_up;
+        ancs_classic_was_up = classic_up;
         client->tick(now);
     }
 
@@ -1132,15 +1169,45 @@ namespace tether::bluetooth {
             debug::log(WARN, "bluetooth: could not lock the session");
     }
 
+    void ConnectionState::recover_from_suspend() {
+        bearers->reset();
+        profiles->check_sessions();
+        map_failures = 0;
+        next_message_poll = 0;
+        next_link_check = 0;
+        if (auto client = ancs()) {
+            // Whatever BlueZ still says about it, the phone heard nothing from here while this machine slept.
+            client->drop_session("back from suspend");
+            client->link_changed();
+        }
+    }
+
+    int ConnectionState::tick_seconds(int64_t now) const {
+        SupervisorPace pace;
+        pace.quiet_seconds = now - last_activity;
+        // These are timed to the second.
+        pace.busy = calls_enabled || (lock_on_away.load() && gone_since >= 0 && !lock_fired);
+        if (auto client = ancs())
+            pace.busy = pace.busy || client->busy();
+        if (open_map != 0)
+            pace.next_poll_in = next_message_poll - now;
+        return supervisor_tick_seconds(pace);
+    }
+
     void ConnectionState::run() {
         using namespace std::chrono;
         started = steady_clock::now();
 
         while (running) {
+            const auto tick_started = steady_clock::now();
             const int64_t now = seconds_running();
 
             apply_ancs_preference();
             apply_calls_preference();
+            if (resume_pending.exchange(false)) {
+                recover_from_suspend();
+                last_activity = now;
+            }
 
             const bool obex_up = profiles->status().map_open || profiles->status().pbap_open;
 
@@ -1180,7 +1247,8 @@ namespace tether::bluetooth {
             // publish() drops a payload identical to the last one, so refreshing
             // every tick costs nothing and cannot miss a transition.
             refresh_status();
-            publish();
+            if (publish())
+                last_activity = now;
 
             sync_contacts();
             sync_call_history();
@@ -1188,15 +1256,28 @@ namespace tether::bluetooth {
             sync_ancs(now);
             sync_calls();
 
-            // Until the next tick, only the ANCS client is woken early, to process what the phone just sent.
-            const auto next_tick = steady_clock::now() + seconds(SUPERVISOR_TICK_SECONDS);
+            // Until the next tick, the ANCS client is woken to process what the phone just sent. A change anywhere else
+            // brings the tick forward, though never closer than a second after the last: BlueZ can report changes in
+            // a stream.
+            const auto earliest = tick_started + seconds(SUPERVISOR_TICK_SECONDS);
+            auto next_tick = steady_clock::now() + seconds(tick_seconds(seconds_running()));
             std::unique_lock<std::mutex> lock(mutex);
-            while (wake.wait_until(lock, next_tick, [this] { return !running || ancs_pending; }) && running) {
+            while (wake.wait_until(lock, next_tick, [this] { return !running || ancs_pending || tick_wanted; }) &&
+                   running) {
+                last_activity = seconds_running();
+                if (tick_wanted) {
+                    tick_wanted = false;
+                    next_tick = std::min(next_tick, earliest);
+                }
+                if (!ancs_pending)
+                    continue;
                 ancs_pending = false;
                 lock.unlock();
                 if (auto client = ancs())
                     client->pump(seconds_running());
                 lock.lock();
+                // What it started, a held popup or a request that may time out, is timed by ticks.
+                next_tick = std::min(next_tick, steady_clock::now() + seconds(SUPERVISOR_TICK_SECONDS));
             }
         }
     }
@@ -1266,6 +1347,7 @@ namespace tether::bluetooth {
             [state = state_.get()] { return state->describe_hands_free().supported(); });
         state_->call_support = make_telephony_client(*state_->monitor, address);
         state_->hands_free_link = {};
+        state_->hands_free_probe = {};
         state_->next_link_check = 0;
         state_->profile_ops = std::make_unique<ObexProfileOps>(address);
         state_->bearers = std::make_unique<BearerSupervisor>(*state_->bearer_ops, ancs_effective);
@@ -1347,9 +1429,15 @@ namespace tether::bluetooth {
         state_->on_withdraw = std::move(on_withdraw);
     }
 
-    void ConnectionManager::set_ancs_content_enabled(bool enabled) { state_->ancs_content_wanted = enabled; }
+    void ConnectionManager::set_ancs_content_enabled(bool enabled) {
+        state_->ancs_content_wanted = enabled;
+        state_->request_tick();
+    }
 
-    void ConnectionManager::set_app_icons_enabled(bool enabled) { state_->app_icons_wanted = enabled; }
+    void ConnectionManager::set_app_icons_enabled(bool enabled) {
+        state_->app_icons_wanted = enabled;
+        state_->request_tick();
+    }
 
     bool ConnectionManager::perform_notification_action(uint32_t uid, ancs::ActionId action) {
         auto client = state_->ancs();
@@ -1392,7 +1480,10 @@ namespace tether::bluetooth {
 
     nlohmann::json ConnectionManager::call_history() const { return state_->call_history_json(); }
 
-    void ConnectionManager::set_calls_enabled(bool enabled) { state_->calls_wanted = enabled; }
+    void ConnectionManager::set_calls_enabled(bool enabled) {
+        state_->calls_wanted = enabled;
+        state_->request_tick();
+    }
 
     bool ConnectionManager::set_hold(const std::string& profile, bool held) {
         const bool all = profile == "all";
@@ -1404,14 +1495,26 @@ namespace tether::bluetooth {
             state_->hold_pbap = held;
         if (all || profile == "ancs")
             state_->hold_ancs = held;
+        state_->request_tick();
         return true;
     }
 
-    void ConnectionManager::set_yield_when_inactive(bool enabled) { state_->yield_when_inactive = enabled; }
+    void ConnectionManager::set_yield_when_inactive(bool enabled) {
+        state_->yield_when_inactive = enabled;
+        state_->request_tick();
+    }
 
     void ConnectionManager::set_lock_on_away(bool enabled, int grace_seconds) {
         state_->lock_on_away = enabled;
         state_->lock_away_seconds = grace_seconds;
+        state_->request_tick();
+    }
+
+    void ConnectionManager::wake() { state_->request_tick(); }
+
+    void ConnectionManager::resumed() {
+        state_->resume_pending = true;
+        state_->request_tick();
     }
 
     bool ConnectionManager::dial(const std::string& number, std::string& err) {
@@ -1473,7 +1576,10 @@ namespace tether::bluetooth {
         start_locked(address, ancs_enabled);
     }
 
-    void ConnectionManager::set_ancs_enabled(bool enabled) { state_->ancs_wanted = enabled; }
+    void ConnectionManager::set_ancs_enabled(bool enabled) {
+        state_->ancs_wanted = enabled;
+        state_->request_tick();
+    }
 
     nlohmann::json ConnectionManager::status() const {
         // The supervisors' own status objects belong to the supervisor thread;

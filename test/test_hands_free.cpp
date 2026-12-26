@@ -240,6 +240,28 @@ TEST(HandsFreeLinkProbe, AConnectedHeadsetMakesItAmbiguous) {
     EXPECT_EQ(detect_hands_free_link(objects, PHONE, proc.root).state, LinkState::Established);
 }
 
+// Every process is walked only when something it could turn on has changed.
+TEST(HandsFreeLinkProbe, LooksAgainOnlyWhenSomethingChanged) {
+    Proc proc;
+    proc.process("2255", "wireplumber", "670547");
+    tether::bluetooth::HandsFreeLinkProbe probe;
+    BluezObjects objects = connected_phone();
+    EXPECT_EQ(probe.look(objects, PHONE, 0, proc.root).state, LinkState::Established);
+
+    std::filesystem::remove_all(proc.root / "2255");
+    proc.process("300", "bash", "1");
+    proc.process("301", "pipewire", "1");
+    EXPECT_EQ(probe.look(objects, PHONE, 5, proc.root).state, LinkState::Established) << "walked the processes again";
+    EXPECT_EQ(probe.look(objects, PHONE, 60, proc.root).state, LinkState::NotDetected) << "never looks again";
+
+    proc.process("2255", "wireplumber", "670547");
+    objects.devices.front().connected = false;
+    EXPECT_EQ(probe.look(objects, PHONE, 61, proc.root).state, LinkState::NotDetected);
+    objects.devices.front().connected = true;
+    EXPECT_EQ(probe.look(objects, PHONE, 62, proc.root).state, LinkState::Established)
+        << "the link came back and was not looked at";
+}
+
 TEST(HandsFreeLinkProbe, NoLinkWithoutBredr) {
     Proc proc;
     proc.process("2255", "wireplumber", "670547");

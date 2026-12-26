@@ -40,7 +40,7 @@ namespace tether {
     ServiceInstall install_tetherd_service(const std::filesystem::path& config_dir);
     ServiceInstall install_tetherd_service();
 
-    // Removes the unit this user's install wrote, if it is there.
+    // Removes the unit this user's install wrote, if it is there, and the links that enabled it.
     ServiceInstall uninstall_tetherd_service(const std::filesystem::path& config_dir);
     ServiceInstall uninstall_tetherd_service();
 

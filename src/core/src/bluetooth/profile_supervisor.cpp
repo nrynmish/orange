@@ -236,8 +236,14 @@ namespace tether::bluetooth {
             return !(status_ == previous);
         }
 
-        forget_if_gone("map", map_path_, status_.map_open, map_retried_);
-        forget_if_gone("pbap", pbap_path_, status_.pbap_open, pbap_retried_);
+        if (link_up != link_was_up_)
+            next_session_check_ = 0;
+        link_was_up_ = link_up;
+        if (now >= next_session_check_) {
+            next_session_check_ = now + PROFILE_SESSION_CHECK_SECONDS;
+            forget_if_gone("map", map_path_, status_.map_open, map_retried_);
+            forget_if_gone("pbap", pbap_path_, status_.pbap_open, pbap_retried_);
+        }
 
         if (link_up && absent_backoff_ > 0) {
             absent_backoff_ = 0;

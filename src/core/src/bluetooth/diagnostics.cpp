@@ -98,13 +98,6 @@ namespace tether::bluetooth {
             return in;
         }
 
-        // Events describing link and pairing state. Everything else the daemon
-        // broadcasts carries message or notification content.
-        bool is_state_event(const std::string& command) {
-            return command == "bt_pair_progress" || command == "bt_pair_result" || command == "bt_unpair_result" ||
-                   command == "bt_connection_changed" || command == "bt_send_result" || command == "bt_message_read";
-        }
-
         std::mutex g_timeline_mutex;
         std::deque<nlohmann::json> g_timeline;
         std::chrono::steady_clock::time_point g_timeline_origin;
@@ -205,6 +198,11 @@ namespace tether::bluetooth {
         }
 
         return in;
+    }
+
+    bool is_state_event(const std::string& command) {
+        return command == "bt_pair_progress" || command == "bt_pair_result" || command == "bt_unpair_result" ||
+               command == "bt_connection_changed" || command == "bt_send_result" || command == "bt_message_read";
     }
 
     void record_diagnostic_event(const nlohmann::json& event) {
