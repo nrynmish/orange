@@ -1,4 +1,5 @@
 #include "airpods_handoff.hpp"
+#include "app_launcher.hpp"
 #include "message_popups.hpp"
 #include "network_suggester.hpp"
 #include "notification.hpp"
@@ -24,6 +25,7 @@
 #include <tether/bluetooth/connection.hpp>
 #include <tether/bluetooth/lan_info.hpp>
 #include <tether/bluetooth/monitor.hpp>
+#include <tether/bluetooth/notification_history.hpp>
 #include <tether/bluetooth/pairing.hpp>
 #include <tether/bluetooth/phone_audio.hpp>
 #include <tether/core.hpp>
@@ -337,7 +339,10 @@ static void warn_if_mdns_missing(EpollEventLoop& loop, DesktopNotifier& notifier
     });
 }
 
-static void on_message(DesktopNotifier& notifier, const bluetooth::Message& message, bool backfill) {
+static void on_message(DesktopNotifier& notifier,
+                       bluetooth::MessageFallback& fallback,
+                       const bluetooth::Message& message,
+                       bool backfill) {
     nlohmann::json event = bluetooth::to_json(message);
     event["command"] = "bt_message";
     broadcast_local_event(event);
@@ -348,16 +353,18 @@ static void on_message(DesktopNotifier& notifier, const bluetooth::Message& mess
         otp_publish(otp);
     }
 
-    // ANCS deliberately shows no popup for Messages, because MAP is the
-    // copy whose read state stays in sync with the phone. This is that popup.
+    // A backlog is included: a code sent while the phone was away is kept like any other.
+    keep_text_code(message);
+
+    // MAP is the copy whose read state stays in sync with the phone, so this is
+    // the popup a text normally gets. ANCS only stands in while MAP is down.
     // A backfill is announced as a batch, by the backfill handler.
-    if (backfill)
-        return;
-    if (auto popup = message_popup(message, otp))
-        notifier.notify(*popup);
+    announce_message(notifier, fallback, message, otp, backfill);
 }
 
-static void on_notification(DesktopNotifier& notifier, const bluetooth::ancs::Notification& notification) {
+static void on_notification(DesktopNotifier& notifier,
+                            bluetooth::MessageFallback& fallback,
+                            const bluetooth::ancs::Notification& notification) {
     // Messages notifications are the only side channel that says
     // which conversation a MAP message belongs to.
     if (!notification.pre_existing && notification.app_id == bluetooth::ancs::APP_ID_MESSAGES) {
@@ -375,11 +382,14 @@ static void on_notification(DesktopNotifier& notifier, const bluetooth::ancs::No
     event["command"] = "bt_notification";
     broadcast_local_event(event);
 
-    if (auto popup = notification_popup(notification, otp))
-        notifier.notify(*popup);
+    if (bluetooth::g_notification_history)
+        bluetooth::g_notification_history->add(notification);
+
+    announce_notification(notifier, fallback, notification, otp);
 }
 
-static void on_notification_removed(DesktopNotifier& notifier, uint32_t uid) {
+static void on_notification_removed(DesktopNotifier& notifier, bluetooth::MessageFallback& fallback, uint32_t uid) {
+    fallback.withdrawn(uid);
     notifier.withdraw(uid);
     broadcast_local_event(nlohmann::json{{"command", "bt_notification_removed"}, {"uid", uid}});
 }
@@ -404,11 +414,28 @@ static void announce_stuck_messages(DesktopNotifier& notifier, const nlohmann::j
 }
 
 // Sends what the phone reports to local clients, the desktop and the AirPods handoff.
-static void
-    wire_connections(bluetooth::ConnectionManager& connections, DesktopNotifier& notifier, AirPodsHandoff& handoff) {
+static void wire_connections(bluetooth::ConnectionManager& connections,
+                             DesktopNotifier& notifier,
+                             bluetooth::MessageFallback& fallback,
+                             AirPodsHandoff& handoff) {
     connections.set_notification_handlers(
-        [&notifier](const bluetooth::ancs::Notification& notification) { on_notification(notifier, notification); },
-        [&notifier](uint32_t uid) { on_notification_removed(notifier, uid); });
+        [&notifier, &fallback](const bluetooth::ancs::Notification& notification) {
+            on_notification(notifier, fallback, notification);
+        },
+        [&notifier, &fallback](uint32_t uid) { on_notification_removed(notifier, fallback, uid); });
+
+    connections.set_history_handlers(
+        [](uint32_t uid, uint64_t session) {
+            if (bluetooth::g_notification_history)
+                bluetooth::g_notification_history->removed_on_phone(uid, session);
+        },
+        [](const std::string& app_id, const std::string& name) {
+            if (bluetooth::g_notification_history)
+                bluetooth::g_notification_history->app_named(app_id, name);
+        });
+
+    connections.set_map_handler(
+        [&notifier, &fallback](std::optional<int64_t> listed_at) { follow_map(notifier, fallback, listed_at); });
 
     connections.set_call_handler([&handoff](const nlohmann::json& calls) {
         handoff.on_calls(calls);
@@ -427,9 +454,51 @@ static void
     });
 
     connections.set_backfill_handler(
-        [&notifier](const std::vector<bluetooth::Message>& messages, std::optional<int64_t> newest_known) {
-            announce_missed_messages(notifier, messages, newest_known);
+        [&notifier, &fallback](const std::vector<bluetooth::Message>& messages, std::optional<int64_t> newest_known) {
+            announce_missed_messages(notifier, fallback, messages, newest_known);
         });
+}
+
+// Runs the history's tick() once a second for as long as it has something to wait for. Loop thread only.
+static void tick_history(EpollEventLoop& loop) {
+    static int timer = -1;
+    if (timer >= 0)
+        return;
+    timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (timer < 0)
+        return;
+    itimerspec spec{};
+    spec.it_value.tv_sec = 1;
+    spec.it_interval.tv_sec = 1;
+    timerfd_settime(timer, 0, &spec, nullptr);
+    loop.addFd(timer, [&loop](int fd) {
+        uint64_t ticks = 0;
+        (void)!read(fd, &ticks, sizeof(ticks));
+        auto* history = bluetooth::g_notification_history;
+        if (history)
+            history->tick();
+        if (history && history->needs_tick())
+            return;
+        loop.removeFd(fd);
+        close(fd);
+        timer = -1;
+    });
+}
+
+static bluetooth::NotificationHistory::Hooks history_hooks(EpollEventLoop& loop) {
+    bluetooth::NotificationHistory::Hooks hooks;
+    hooks.publish = [](const nlohmann::json& event) { broadcast_local_event(event); };
+    hooks.dismiss = [](uint32_t uid, uint64_t session) {
+        return bluetooth::g_bt_connections ? bluetooth::g_bt_connections->dismiss_notification(uid, session)
+                                           : bluetooth::ancs::DismissRequest::NotConnected;
+    };
+    hooks.app_for = [](const std::string& app_id) {
+        const AppLauncher launcher = resolve_launcher(app_id);
+        return launcher.name.empty() ? launcher.payload : launcher.name;
+    };
+    hooks.open_app = [](const std::string& app_id) { return launch_app(resolve_launcher(app_id).payload); };
+    hooks.schedule = [&loop] { loop.post([&loop] { tick_history(loop); }); };
+    return hooks;
 }
 
 static void apply_config(const bluetooth::Config& config) {
@@ -552,17 +621,24 @@ int main(int argc, char** argv) {
     // whenever the adapter or device set changes.
     bluetooth::BluezMonitor bluez;
     bluetooth::PhoneAudioFollower phone_audio;
+    // Outlives the connections, whose thread uses it.
+    bluetooth::MessageFallback message_fallback;
+    bluetooth::NotificationHistory history(history_hooks(loop));
     bluetooth::ConnectionManager connections(
         bluez,
         [&notifier](const nlohmann::json& status) {
             broadcast_local_event(status);
             announce_stuck_messages(notifier, status);
         },
-        [&notifier](const bluetooth::Message& message, bool backfill) { on_message(notifier, message, backfill); });
+        [&notifier, &message_fallback](const bluetooth::Message& message, bool backfill) {
+            on_message(notifier, message_fallback, message, backfill);
+        });
 
     const auto bt_config = bluetooth::load_config();
 
     apply_config(bt_config);
+    history.open();
+    bluetooth::g_notification_history = &history;
     // Pick the controller before the first capability, a second adapter never comes up bound to the wrong one.
     bluez.set_preferred_adapter(bt_config.adapter);
 
@@ -606,7 +682,7 @@ int main(int argc, char** argv) {
                                              bt_config.ancs_enabled);
         bluetooth::reload_group_rosters();
 
-        wire_connections(connections, notifier, handoff);
+        wire_connections(connections, notifier, message_fallback, handoff);
         connections.start(bluetooth::supervised_address(bt_config), bt_config.ancs_enabled);
     } else {
         debug::log(INFO, "Bluetooth unavailable; messages and notifications are disabled");
@@ -641,6 +717,7 @@ int main(int argc, char** argv) {
     // explicitly null globals to be safe during final stack unwinding
     bluetooth::g_bt_connections = nullptr;
     connections.stop();
+    bluetooth::g_notification_history = nullptr;
     bluetooth::g_bluez = nullptr;
     bluetooth::g_phone_audio = nullptr;
     set_doorbell({}, {});

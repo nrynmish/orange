@@ -18,6 +18,7 @@ add_library(tether STATIC
     src/paths.cpp
     src/session_bus_watcher.cpp
     src/otp.cpp
+    src/otp_classifier.cpp
     src/file_transfer.cpp
     src/crypto.cpp
     src/secret_store.cpp
@@ -29,6 +30,7 @@ add_library(tether STATIC
     src/mpris.cpp
     src/audio.cpp
     src/bluetooth/objects.cpp
+    src/bluetooth/kernel_links.cpp
     src/bluetooth/monitor.cpp
     src/bluetooth/config.cpp
     src/bluetooth/agent.cpp
@@ -46,7 +48,9 @@ add_library(tether STATIC
     src/bluetooth/contacts.cpp
     src/bluetooth/removed_threads.cpp
     src/bluetooth/catch_up.cpp
+    src/bluetooth/message_fallback.cpp
     src/bluetooth/journal.cpp
+    src/bluetooth/notification_history.cpp
     src/bluetooth/pbap_session.cpp
     src/bluetooth/phone_audio.cpp
     src/bluetooth/obex_transfer.cpp
@@ -55,6 +59,7 @@ add_library(tether STATIC
     src/bluetooth/ancs/sequencer.cpp
     src/bluetooth/ancs/client.cpp
     src/bluetooth/groups.cpp
+    src/bluetooth/hands_free.cpp
     src/bluetooth/telephony.cpp
     src/bluetooth/telephony_pipewire.cpp
     src/bluetooth/airpods.cpp

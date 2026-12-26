@@ -27,6 +27,11 @@ namespace tether::bluetooth {
         return device && device->has_le_bearer;
     }
 
+    bool BluezBearerOps::le_state_unreported() const {
+        auto device = lookup();
+        return device && !device->bearer_reported;
+    }
+
     bool BluezBearerOps::le_connected() const {
         auto device = lookup();
         return device && link_up(*device);
@@ -210,6 +215,9 @@ namespace tether::bluetooth {
     bool BluezBearerOps::link_up(const Device& device) const {
         if (device.le_connected)
             return true;
+        // No bearer API: only the kernel can tell an LE link from ANCS running over BR/EDR.
+        if (!device.bearer_reported)
+            return device.le_link_observed.value_or(false);
         return device.le_link_up() && gatt_link_alive(monitor_.connection(), device.gap_name_path);
     }
 

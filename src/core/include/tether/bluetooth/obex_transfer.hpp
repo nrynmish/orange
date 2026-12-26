@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <gio/gio.h>
 #include <string>
@@ -13,6 +14,9 @@ namespace tether::bluetooth {
     // Polls a transfer to completion. Returns Active only when the timeout ran
     // out with the transfer still in progress.
     TransferState wait_for_transfer(GDBusConnection* bus, const std::string& path, int timeout_seconds);
+
+    // Bytes the transfer has moved so far, or 0 when it has moved none or is gone.
+    uint64_t transfer_progress(GDBusConnection* bus, const std::string& path);
 
     // Aborts a transfer. Best effort: one that already settled is gone.
     void cancel_transfer(GDBusConnection* bus, const std::string& path);

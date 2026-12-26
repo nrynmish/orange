@@ -713,6 +713,16 @@ namespace {
             {cmd("bt_list_notifications"), "bt_notifications"},
             {cmd("bt_notification_action", {{"uid", 1}}), "OK"},
             {cmd("bt_notification_action"), "OK"},
+            {cmd("bt_notification_history"), "bt_notification_history"},
+            {cmd("bt_notification_history", {{"limit", "x"}}), "bt_notification_history"},
+            {cmd("bt_notification_mark_read", {{"all", true}}), "OK"},
+            {cmd("bt_notification_mark_read"), "OK"},
+            {cmd("bt_notification_remove", {{"ids", {"x", 1}}}), "OK"},
+            {cmd("bt_notification_clear"), "OK"},
+            {cmd("bt_notification_dismiss", {{"ids", {"x"}}}), "bt_notification_dismiss_result"},
+            {cmd("bt_notification_open", {{"id", "x"}}), "bt_notification_open_result"},
+            {cmd("bt_notification_open", {{"id", 1}}), "OK"},
+            {cmd("bt_notification_open"), "OK"},
             {cmd("bt_connection"), "bt_connection_changed"},
             {cmd("bt_diagnostics"), "bt_diagnostics"},
             {cmd("clipboard_set", {{"content", "x"}}), "OK"},
@@ -747,6 +757,80 @@ namespace {
         for (const auto& [request, expected] : cases)
             EXPECT_EQ(local.answers(request, marker, "protocol_info"), expected) << request.dump();
         EXPECT_EQ(local.answers(marker, cmd("bt_status"), "bt_status"), "protocol_info");
+    }
+
+    // The real daemon, twice: what one run changed is what the next one lists, and every client hears of it.
+    TEST_F(HeadlessRuntime, NotificationHistorySurvivesARestart) {
+        const auto data = root / "home/.local/share/tether";
+        const auto store = data / "notifications.ndjson";
+        fs::create_directories(data);
+        fs::create_directories(root / "home/.config/tether");
+        std::ofstream(root / "home/.config/tether/bluetooth.json") << R"({"retention":"plaintext"})";
+        const auto now = std::time(nullptr);
+        {
+            std::ofstream out(store);
+            for (const char* id : {"one", "two", "three"})
+                out << json{{"id", id},
+                            {"app_id", "net.whatsapp.WhatsApp"},
+                            {"app_name", "WhatsApp"},
+                            {"title", id},
+                            {"arrived", now},
+                            {"timestamp", now}}
+                    << "\n";
+            out << "{damaged\n";
+        }
+        const auto connect_again = [&](Peer& peer) {
+            peer.fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            sockaddr_un address{};
+            address.sun_family = AF_UNIX;
+            strcpy(address.sun_path, (root / "runtime/tether/tetherd.sock").c_str());
+            ASSERT_EQ(connect(peer.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+        };
+        {
+            Peer first, second;
+            start(first);
+            connect_again(second);
+            second.send({{"command", "subscribe"}});
+            ASSERT_FALSE(second.until("bt_connection_changed").is_null());
+
+            first.send({{"command", "bt_notification_history"}});
+            EXPECT_EQ(first.until("bt_notification_history")["notifications"].size(), 3u);
+            first.send({{"command", "bt_notification_mark_read"}, {"ids", {"one"}}});
+            auto change = second.until("bt_notification_history_changed");
+            ASSERT_FALSE(change.is_null());
+            ASSERT_EQ(change["changed"].size(), 1u);
+            EXPECT_EQ(change["changed"][0]["id"], "one");
+            EXPECT_EQ(change["changed"][0]["read"], true);
+            EXPECT_EQ(change["unread"], 2);
+            first.send({{"command", "bt_notification_remove"}, {"ids", {"two"}}});
+            change = second.until("bt_notification_history_changed");
+            ASSERT_FALSE(change.is_null());
+            EXPECT_EQ(change["removed"], json::array({"two"}));
+            first.send({{"command", "bt_notification_dismiss"}, {"ids", {"three"}}});
+            const auto refused = first.until("bt_notification_dismiss_result");
+            EXPECT_TRUE(refused["requested"].empty());
+            EXPECT_EQ(refused["refused"][0]["reason"], "stale");
+        }
+        // Killed outright: nothing may depend on an orderly exit.
+        for (int i = 0; i < 2; ++i) {
+            const pid_t child = children.back();
+            kill(child, SIGKILL);
+            finish(child);
+        }
+        fs::remove(root / "bus");
+
+        Peer again;
+        start(again);
+        again.send({{"command", "bt_notification_history"}});
+        const auto listed = again.until("bt_notification_history");
+        ASSERT_EQ(listed["notifications"].size(), 2u);
+        EXPECT_EQ(listed["unread"], 1);
+        EXPECT_NE(contents(store).find("{damaged"), std::string::npos);
+
+        again.send({{"command", "bt_set_retention"}, {"retention", "none"}});
+        again.send({{"command", "bt_notification_history"}});
+        EXPECT_TRUE(again.until("bt_notification_history")["notifications"].empty());
+        EXPECT_FALSE(fs::exists(store));
     }
 
     // Each setting lands in its own bt_status field, and a request without a value takes that setting's default.

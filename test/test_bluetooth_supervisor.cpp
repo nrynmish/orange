@@ -32,6 +32,9 @@ namespace {
         bool classic_connected() const override { return classic; }
         bool le_bearer_available() const override { return le_available; }
         bool le_connected() const override { return le; }
+        // A BlueZ with no bearer API, such as 5.72.
+        bool unreported = false;
+        bool le_state_unreported() const override { return unreported; }
         uint64_t link_drops = 0;
         uint64_t le_link_drops() const override { return link_drops; }
 
@@ -87,6 +90,9 @@ namespace {
         int hands_free_retries = 0;
 
         bool telephony_present() const override { return telephony; }
+
+        bool call_control = true;
+        bool call_control_supported() const override { return call_control; }
 
         bool retry_hands_free(std::string&) override {
             ++hands_free_retries;
@@ -1006,6 +1012,61 @@ TEST(ProfileSupervisor, DropMapReopensWithoutTouchingPbap) {
 
 // A held profile frees the iPhone's single MAP session for another computer, so
 // it must be removed and stay closed until the hold lifts.
+// obexd holds the old channel open while it waits for the phone's goodbye, and the phone takes one MAP session.
+TEST(ProfileSupervisor, ASilentMapIsNotReopenedOverTheOldOne) {
+    FakeProfiles ops;
+    ProfileSupervisor sup(ops);
+    sup.tick(0, true);
+    ASSERT_EQ(sup.map_generation(), 1u);
+    const std::string silent = sup.map_session();
+
+    sup.drop_silent_map(60);
+    EXPECT_EQ(ops.removed, std::vector<std::string>{silent});
+    EXPECT_FALSE(sup.status().map_open);
+    EXPECT_TRUE(sup.status().pbap_open);
+
+    sup.tick(61, true);
+    sup.tick(60 + MAP_SILENT_WAIT_SECONDS - 1, true);
+    EXPECT_EQ(ops.map_attempts, 1);
+    sup.tick(60 + MAP_SILENT_WAIT_SECONDS, true);
+    EXPECT_EQ(ops.map_attempts, 2);
+    EXPECT_EQ(ops.pbap_attempts, 1);
+    EXPECT_EQ(sup.map_generation(), 2u);
+}
+
+TEST(ProfileSupervisor, SilentMapsBackOffUntilOneAnswers) {
+    FakeProfiles ops;
+    ProfileSupervisor sup(ops);
+    int64_t now = 0;
+    sup.tick(now, true);
+    const auto wait_after_drop = [&] {
+        const int attempts = ops.map_attempts;
+        const int64_t dropped = now;
+        sup.drop_silent_map(now);
+        while (ops.map_attempts == attempts && now < dropped + 1000)
+            sup.tick(++now, true);
+        return now - dropped;
+    };
+    EXPECT_EQ(wait_after_drop(), 15);
+    EXPECT_EQ(wait_after_drop(), 30);
+    EXPECT_EQ(wait_after_drop(), 60);
+    EXPECT_EQ(wait_after_drop(), 120);
+    EXPECT_EQ(wait_after_drop(), MAP_SILENT_WAIT_MAX_SECONDS);
+    sup.map_answered();
+    EXPECT_EQ(wait_after_drop(), MAP_SILENT_WAIT_SECONDS);
+}
+
+// A new link has no old channel on it.
+TEST(ProfileSupervisor, ADroppedLinkEndsTheSilentWait) {
+    FakeProfiles ops;
+    ProfileSupervisor sup(ops);
+    sup.tick(0, true);
+    sup.drop_silent_map(10);
+    sup.reset();
+    sup.tick(11, true);
+    EXPECT_EQ(ops.map_attempts, 2);
+}
+
 TEST(ProfileSupervisor, HeldMapIsRemovedAndNotReopened) {
     FakeProfiles ops;
     ProfileSupervisor sup(ops);
@@ -1363,6 +1424,40 @@ TEST(BearerSupervisor, RetriesAgainAfterHandsFreeConnects) {
     EXPECT_EQ(ops.hands_free_retries, 2);
 }
 
+// With nothing here offering call control there is never a telephony object, and the retry would only
+// disconnect the hands-free link the audio server holds.
+TEST(BearerSupervisor, NeverRetriesHandsFreeWhenCallControlIsUnsupported) {
+    FakeBearer ops;
+    ops.telephony = false;
+    ops.call_control = false;
+    BearerSupervisor sup(ops, true);
+    sup.set_calls_enabled(true);
+
+    for (int64_t now = 0; now <= 10 * HFP_ABSENT_SECONDS; ++now)
+        sup.tick(now);
+    EXPECT_EQ(ops.hands_free_retries, 0);
+    EXPECT_TRUE(ops.classic);
+}
+
+// Support that appears later, such as a restarted audio server, starts a grace period of its own.
+TEST(BearerSupervisor, RetriesHandsFreeOnceCallControlBecomesSupported) {
+    FakeBearer ops;
+    ops.telephony = false;
+    ops.call_control = false;
+    BearerSupervisor sup(ops, true);
+    sup.set_calls_enabled(true);
+    for (int64_t now = 0; now <= 100; ++now)
+        sup.tick(now);
+
+    ops.call_control = true;
+    for (int64_t now = 101; now < 101 + HFP_ABSENT_SECONDS; ++now)
+        sup.tick(now);
+    EXPECT_EQ(ops.hands_free_retries, 0) << "the time it was unsupported was counted as absence";
+    for (int64_t now = 101 + HFP_ABSENT_SECONDS; now <= 200; ++now)
+        sup.tick(now);
+    EXPECT_EQ(ops.hands_free_retries, 1);
+}
+
 // Hands-free is only wanted for call control.
 TEST(BearerSupervisor, NeverRetriesHandsFreeWhenCallsAreDisabled) {
     FakeBearer ops;
@@ -1477,6 +1572,65 @@ TEST(HoldAncs, ClassicAloneDoesNotHoldWhenLeIsVisible) {
     EXPECT_FALSE(should_hold_ancs(false, bearer, past_grace, 0));
     EXPECT_TRUE(should_hold_ancs(false, bearer, ANCS_BEARER_GRACE_SECONDS - 1, 0)) << "inside the grace window";
     EXPECT_TRUE(should_hold_ancs(true, bearer, past_grace, 0)) << "a live session holds";
+}
+
+// BlueZ 5.72: no Bearer.LE1 to read, so LE is solicited rather than written off.
+TEST(UnreportedBearer, IsSolicitedWithoutClaimingMissingKeys) {
+    FakeBearer ops;
+    ops.le_available = false;
+    ops.unreported = true;
+    BearerSupervisor sup(ops, true);
+
+    sup.tick(0);
+    sup.tick(1 + BEARER_SETTLE_SECONDS + 10);
+    const auto& bearer = sup.status();
+    EXPECT_FALSE(bearer.le_available) << "claimed a Bearer.LE1 that BlueZ does not have";
+    EXPECT_TRUE(bearer.le_unreported);
+    EXPECT_FALSE(bearer.le_connected);
+    EXPECT_EQ(bearer.reason.find("no LE keys"), std::string::npos) << bearer.reason;
+    EXPECT_EQ(ops.le_attempts, 0) << "Device1.Connect cannot be aimed at LE there";
+    EXPECT_TRUE(ops.bearer_writes.empty());
+
+    EXPECT_TRUE(should_solicit_ancs(true, bearer, 100, -1));
+    EXPECT_FALSE(should_solicit_ancs(false, bearer, 100, -1));
+    EXPECT_FALSE(should_solicit_ancs(true, bearer, 100, -1, true)) << "ANCS is already live over BR/EDR";
+    EXPECT_TRUE(should_hold_ancs(false, bearer, 1'000, 0)) << "ANCS may answer over BR/EDR";
+}
+
+TEST(UnreportedBearer, FollowsLeThroughADropAndAReturn) {
+    FakeBearer ops;
+    ops.le_available = false;
+    ops.unreported = true;
+    ops.le = true;
+    BearerSupervisor sup(ops, true);
+    sup.tick(0);
+    sup.tick(1);
+    EXPECT_TRUE(sup.status().le_connected);
+    EXPECT_FALSE(sup.status().le_available);
+    EXPECT_FALSE(should_solicit_ancs(true, sup.status(), 1, -1));
+
+    ops.le = ops.classic = false;
+    ops.classic_succeeds = false;
+    sup.tick(100);
+    EXPECT_FALSE(sup.status().le_connected);
+    EXPECT_FALSE(sup.status().classic_connected);
+    EXPECT_TRUE(should_solicit_ancs(true, sup.status(), 100, -1));
+    EXPECT_FALSE(should_hold_ancs(false, sup.status(), 1'000, 100));
+
+    // LE alone is not BR/EDR: messages and contacts still have to be dialled.
+    ops.le = true;
+    const int before = ops.classic_attempts;
+    sup.tick(200);
+    EXPECT_TRUE(sup.status().le_connected);
+    EXPECT_FALSE(sup.status().classic_connected);
+    EXPECT_GT(ops.classic_attempts, before);
+}
+
+// A reported bearer keeps its meaning whatever the live-ANCS argument says.
+TEST(UnreportedBearer, DoesNotChangeAReportedBearer) {
+    BearerStatus bearer;
+    bearer.le_available = true;
+    EXPECT_TRUE(should_solicit_ancs(true, bearer, 100, -1, true));
 }
 
 TEST(ContactPull, RetriesFailuresButStopsAfterSuccess) {

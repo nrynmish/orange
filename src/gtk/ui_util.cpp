@@ -142,6 +142,11 @@ namespace tether::ui {
     padding: 0 8px;
 }
 
+.tether-inbox-bar { padding: 12px 24px 4px; }
+.tether-group-header { padding: 10px 4px 6px; }
+.tether-unread-dot { color: @theme_selected_bg_color; }
+.tether-card-action { padding: 2px 8px; }
+
 .tether-dropzone {
     border: 2px dashed alpha(@theme_fg_color, 0.28);
     border-radius: 12px;

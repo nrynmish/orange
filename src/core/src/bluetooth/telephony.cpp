@@ -1,5 +1,6 @@
 #include "tether/bluetooth/telephony.hpp"
 #include "dbus_util.hpp"
+#include "tether/bluetooth/diagnostics.hpp"
 #include "tether/bluetooth/monitor.hpp"
 #include "tether/log.hpp"
 
@@ -106,6 +107,12 @@ namespace tether::bluetooth {
                 return {};
             }
 
+            CallInterface call_interface() const override {
+                const BluezObjects objects = monitor_->snapshot();
+                const CallInterface told = bluez_call_interface(objects, {});
+                return told == CallInterface::Unknown ? bluez_call_interface(objects, installed_bluez_version()) : told;
+            }
+
         private:
             BluezMonitor* monitor_;
             std::string address_;
@@ -144,7 +151,38 @@ namespace tether::bluetooth {
 
     bool TelephonyClient::present() const { return pick().first != nullptr; }
 
-    nlohmann::json TelephonyClient::status() const {
+    CallInterface TelephonyClient::call_interface() const {
+        CallInterface best = CallInterface::Unsupported;
+        for (const auto& source : sources_)
+            best = std::max(best, source->call_interface());
+        return best;
+    }
+
+    namespace {
+        HandsFree describe_gateway(const TelephonySource& source, const TelephonySnapshot& snap) {
+            HandsFree out;
+            out.enabled = true;
+            out.call_interface = CallInterface::Available;
+            out.backend = source.ids().name;
+            out.ready = snap.gateway.ready();
+            if (out.ready)
+                out.link = {LinkState::Established, out.backend};
+            return out;
+        }
+    } // namespace
+
+    HandsFree TelephonyClient::describe(const HandsFreeLink& link) const {
+        const auto [source, snap] = pick();
+        if (source)
+            return describe_gateway(*source, snap);
+        HandsFree out;
+        out.enabled = true;
+        out.call_interface = call_interface();
+        out.link = link;
+        return out;
+    }
+
+    nlohmann::json TelephonyClient::status(const HandsFreeLink& link) const {
         const auto [source, snap] = pick();
         nlohmann::json j = to_json(snap.gateway);
         j["address"] = address_;
@@ -153,9 +191,9 @@ namespace tether::bluetooth {
         j["indicators"] = !source || source->ids().indicators;
         j["audio"] = snap.audio_state;
         if (!source)
-            j["reason"] = _("The iPhone has not connected Hands-Free to this computer.");
+            j["reason"] = hands_free_reason(describe(link));
         else if (!snap.gateway.ready())
-            j["reason"] = _("Connecting to the iPhone's Hands-Free service.");
+            j["reason"] = hands_free_reason(describe_gateway(*source, snap));
         else if (source->ids().transport_iface)
             j["reason"] = _("PipeWire is handling Hands-Free, so the call audio can play on this computer.");
         else
@@ -219,7 +257,7 @@ namespace tether::bluetooth {
         }
         const auto [source, snap] = pick();
         if (!source) {
-            err = _("The iPhone has not connected Hands-Free to this computer.");
+            err = hands_free_reason(describe());
             return false;
         }
         const std::string argument = dial_argument(source->ids(), dialable);

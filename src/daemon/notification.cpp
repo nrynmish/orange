@@ -1,4 +1,5 @@
 #include "notification.hpp"
+#include "app_launcher.hpp"
 
 #include <tether/app_icons.hpp>
 #include <tether/i18n.hpp>
@@ -193,6 +194,8 @@ namespace tether {
         struct NotificationActionData {
             std::string payload;
             std::string handle;
+            // What the action does, or null when activating the popup is all there is to it.
+            NotifyActionCallback run = nullptr;
         };
 
         // Set once during startup, before any notification exists.
@@ -255,21 +258,6 @@ namespace tether {
 
         void free_action_data(gpointer data) { delete static_cast<NotificationActionData*>(data); }
 
-        bool launch_uri(const std::string& uri) {
-            GError* error = nullptr;
-            gboolean ok = g_app_info_launch_default_for_uri(uri.c_str(), nullptr, &error);
-            if (!ok) {
-                debug::log(ERR,
-                           "Failed to open a URI ({} {})",
-                           error ? g_quark_to_string(error->domain) : "unknown",
-                           error ? error->code : 0);
-                g_clear_error(&error);
-                return false;
-            }
-
-            return true;
-        }
-
         // Hitting an already-running GUI is GApplication's job. A second launch is routed to the primary instance
         // rather than starting a new window.
         void open_gui_thread(const std::string& thread_key) {
@@ -301,69 +289,9 @@ namespace tether {
                 open_gui_thread(action->payload);
         }
 
-        // Whether this process can see the host's installed applications. A flatpak sandbox cannot.
-        bool sandboxed() {
-            static const bool yes = std::filesystem::exists("/.flatpak-info");
-            return yes;
-        }
-
-        // How to open the Linux counterpart of an iPhone app.
-        struct AppLauncher {
-            // "scheme://" URI, a "<id>.desktop" entry, or empty when
-            std::string payload;
-            std::string name;
-        };
-
-        AppLauncher resolve_launcher(const std::string& app_id) {
-            const auto target = bluetooth::ancs::launch_target(app_id);
-
-            if (!target.uri_scheme.empty()) {
-                if (GAppInfo* info = g_app_info_get_default_for_uri_scheme(target.uri_scheme.c_str())) {
-                    // Launch the handler itself rather than a bare "scheme://" the app
-                    // would have to make sense of.
-                    const char* id = g_app_info_get_id(info);
-                    const char* name = g_app_info_get_display_name(info);
-                    AppLauncher launcher{id ? id : target.uri_scheme + "://", name ? name : ""};
-                    g_object_unref(info);
-                    return launcher;
-                }
-                if (sandboxed())
-                    return {target.uri_scheme + "://", ""};
-            }
-
-            for (const auto& id : target.desktop_ids) {
-                const std::string entry = id + ".desktop";
-                if (GDesktopAppInfo* info = g_desktop_app_info_new(entry.c_str())) {
-                    const char* name = g_app_info_get_display_name(G_APP_INFO(info));
-                    AppLauncher launcher{entry, name ? name : ""};
-                    g_object_unref(info);
-                    return launcher;
-                }
-            }
-            return {};
-        }
-
         void on_open_app_action(NotifyNotification*, char*, gpointer user_data) {
-            auto* action = static_cast<NotificationActionData*>(user_data);
-            if (!action)
-                return;
-
-            if (!action->payload.ends_with(".desktop")) {
-                launch_uri(action->payload);
-                return;
-            }
-
-            GDesktopAppInfo* info = g_desktop_app_info_new(action->payload.c_str());
-            if (!info) {
-                debug::log(ERR, "No desktop entry '{}' to open", action->payload);
-                return;
-            }
-            GError* error = nullptr;
-            if (!g_app_info_launch(G_APP_INFO(info), nullptr, nullptr, &error)) {
-                debug::log(ERR, "Failed to launch {}: {}", action->payload, error ? error->message : "unknown");
-                g_clear_error(&error);
-            }
-            g_object_unref(info);
+            if (auto* action = static_cast<NotificationActionData*>(user_data))
+                launch_app(action->payload);
         }
 
         void on_notification_action(NotifyNotification*, char*, gpointer user_data) {
@@ -375,13 +303,36 @@ namespace tether {
             launch_uri(action->payload);
         }
 
+        void on_popup_action(NotifyNotification* notification, char* id, gpointer user_data) {
+            g_object_set_data(G_OBJECT(notification), "tether-activated", GINT_TO_POINTER(1));
+            if (auto* action = static_cast<NotificationActionData*>(user_data); action && action->run)
+                action->run(notification, id, action);
+        }
+
+        // Adds an action whose use is told apart from a dismissal. Every action on a clearable popup goes through here.
+        void add_popup_action(NotifyNotification* notification,
+                              const char* id,
+                              const char* label,
+                              NotifyActionCallback run,
+                              NotificationActionData data) {
+            data.run = run;
+            notify_notification_add_action(notification,
+                                           id,
+                                           label,
+                                           on_popup_action,
+                                           new NotificationActionData(std::move(data)),
+                                           free_action_data);
+        }
+
         void on_notification_closed(NotifyNotification* notification, gpointer) {
             g_reply_threads.erase(notification_id(notification));
             // Only the user's own dismissal reaches the phone: not a timeout, nor a withdraw() after the phone cleared
-            // it.
+            // it. Servers also close a popup as "dismissed" once it is clicked or one of its buttons is used, but send
+            // ActionInvoked first, so on_popup_action() has already run by then.
             const bool dismissed =
                 notify_notification_get_closed_reason(notification) == NOTIFY_CLOSED_REASON_DISMISSED &&
-                g_object_get_data(G_OBJECT(notification), "tether-clearable");
+                g_object_get_data(G_OBJECT(notification), "tether-clearable") &&
+                !g_object_get_data(G_OBJECT(notification), "tether-activated");
             for (auto it = g_ancs_popups.begin(); it != g_ancs_popups.end();) {
                 if (it->second != notification) {
                     ++it;
@@ -543,60 +494,46 @@ namespace tether {
             notify_notification_set_urgency(notification, spec->quiet ? NOTIFY_URGENCY_LOW : NOTIFY_URGENCY_NORMAL);
 
             const AppLauncher launcher = spec->app_id.empty() ? AppLauncher{} : resolve_launcher(spec->app_id);
-            const bool has_actions = !spec->reply_thread.empty() || !spec->otp_code.empty() ||
-                                     !launcher.payload.empty() || spec->ancs_uid >= 0;
+            const bool has_actions =
+                !spec->app_id.empty() || !spec->reply_thread.empty() || !spec->otp_code.empty() || spec->ancs_uid >= 0;
             if (has_actions)
                 g_signal_connect(notification, "closed", G_CALLBACK(on_notification_closed), nullptr);
 
             const bool inline_reply = !spec->reply_thread.empty() && g_reply_handler && server_supports_inline_reply();
 
             if (!spec->reply_thread.empty()) {
-                notify_notification_add_action(notification,
-                                               "default",
-                                               "default",
-                                               on_reply_action,
-                                               new NotificationActionData{spec->reply_thread},
-                                               free_action_data);
+                add_popup_action(notification, "default", "default", on_reply_action, {spec->reply_thread});
                 if (inline_reply) {
                     // The server answers with NotificationReplied rather than
                     // ActionInvoked, so this callback only runs on servers that
                     // treat "inline-reply" as a plain button.
-                    notify_notification_add_action(notification,
-                                                   "inline-reply",
-                                                   _("Reply"),
-                                                   on_reply_action,
-                                                   new NotificationActionData{spec->reply_thread},
-                                                   free_action_data);
+                    add_popup_action(notification, "inline-reply", _("Reply"), on_reply_action, {spec->reply_thread});
                     notify_notification_set_hint(
                         notification, "x-kde-reply-placeholder-text", g_variant_new_string(_("Reply…")));
                 } else {
-                    notify_notification_add_action(notification,
-                                                   "reply",
-                                                   _("Reply"),
-                                                   on_reply_action,
-                                                   new NotificationActionData{spec->reply_thread},
-                                                   free_action_data);
+                    add_popup_action(notification, "reply", _("Reply"), on_reply_action, {spec->reply_thread});
                 }
+            } else if (has_actions) {
+                // Without a default action a click reads as a dismissal, and GNOME also closes every other popup from
+                // the same app. Registered even when there is nothing on this machine to open.
+                add_popup_action(notification,
+                                 "default",
+                                 "default",
+                                 launcher.payload.empty() ? nullptr : on_open_app_action,
+                                 {launcher.payload});
             }
 
-            if (!spec->otp_code.empty()) {
-                notify_notification_add_action(notification,
-                                               "copy-code",
-                                               _("Copy Code"),
-                                               on_copy_code_action,
-                                               new NotificationActionData{spec->otp_code, spec->read_handle},
-                                               free_action_data);
-            }
+            if (!spec->otp_code.empty())
+                add_popup_action(notification,
+                                 "copy-code",
+                                 _("Copy Code"),
+                                 on_copy_code_action,
+                                 {spec->otp_code, spec->read_handle});
 
             if (!launcher.payload.empty()) {
                 const std::string label =
                     tr_format(_("Open in {}"), launcher.name.empty() ? spec->app_name : launcher.name);
-                notify_notification_add_action(notification,
-                                               "open-app",
-                                               label.c_str(),
-                                               on_open_app_action,
-                                               new NotificationActionData{launcher.payload},
-                                               free_action_data);
+                add_popup_action(notification, "open-app", label.c_str(), on_open_app_action, {launcher.payload});
             }
 
             GError* error = nullptr;

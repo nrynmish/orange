@@ -1,5 +1,6 @@
 add_executable(tetherd
     airpods_handoff.cpp
+    app_launcher.cpp
     main.cpp
     notification.cpp
     message_popups.cpp

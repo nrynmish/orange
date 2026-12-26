@@ -70,6 +70,28 @@ namespace tether::bluetooth {
         return state;
     }
 
+    uint64_t transfer_progress(GDBusConnection* bus, const std::string& path) {
+        GVariant* reply = g_dbus_connection_call_sync(bus,
+                                                      OBEX_NAME,
+                                                      path.c_str(),
+                                                      IFACE_PROPS,
+                                                      "Get",
+                                                      g_variant_new("(ss)", IFACE_TRANSFER, "Transferred"),
+                                                      G_VARIANT_TYPE("(v)"),
+                                                      G_DBUS_CALL_FLAGS_NONE,
+                                                      5000,
+                                                      nullptr,
+                                                      nullptr);
+        if (!reply)
+            return 0;
+        GVariant* boxed = nullptr;
+        g_variant_get(reply, "(v)", &boxed);
+        const uint64_t bytes = g_variant_is_of_type(boxed, G_VARIANT_TYPE_UINT64) ? g_variant_get_uint64(boxed) : 0;
+        g_variant_unref(boxed);
+        g_variant_unref(reply);
+        return bytes;
+    }
+
     void cancel_transfer(GDBusConnection* bus, const std::string& path) {
         call_void(bus, OBEX_NAME, path, IFACE_TRANSFER, "Cancel", nullptr, 5000);
     }

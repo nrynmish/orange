@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
 
@@ -19,11 +20,9 @@ namespace tether::bluetooth {
         constexpr const char* IFACE_MAP = "org.bluez.obex.MessageAccess1";
         constexpr const char* IFACE_MESSAGE = "org.bluez.obex.Message1";
 
-        // Listing a large mailbox is a real OBEX transfer; give it room.
-        constexpr int MAP_CALL_TIMEOUT_MS = 60000;
-        constexpr int MAP_PUSH_CALL_TIMEOUT_MS = 15000;
-        constexpr int MAP_PUSH_TIMEOUT_SECONDS = 30;
-        constexpr int MAP_GET_TIMEOUT_SECONDS = 15;
+        constexpr const char* FOLDER_INBOX = "inbox";
+        constexpr const char* FOLDER_SENT = "sent";
+
         // obexd names the file before the transfer has written it, so it can
         // still be a moment behind when the transfer settles.
         constexpr int MAP_FILE_GRACE_SECONDS = 2;
@@ -46,35 +45,78 @@ namespace tether::bluetooth {
     struct MapSessionState {
         GDBusConnection* bus = nullptr;
         std::string path;
+        MapTimeouts timeouts;
+        // Held for a whole operation, transfer included.
+        std::mutex operation;
+        std::atomic<bool> timed_out{false};
+        std::atomic<bool> closed{false};
     };
 
-    MapSession::MapSession(GDBusConnection* session_bus, std::string session_path)
+    MapSession::MapSession(GDBusConnection* session_bus, std::string session_path, MapTimeouts timeouts)
         : state_(std::make_unique<MapSessionState>()) {
         // The session bus is owned by the profile ops, which are replaced when the
         // selected device changes. Hold a reference so an in-flight call cannot
         // outlive the connection it is using.
         state_->bus = session_bus ? G_DBUS_CONNECTION(g_object_ref(session_bus)) : nullptr;
         state_->path = std::move(session_path);
+        state_->timeouts = timeouts;
     }
 
     MapSession::~MapSession() { g_clear_object(&state_->bus); }
 
     const std::string& MapSession::path() const { return state_->path; }
 
+    bool MapSession::timed_out() const { return state_->timed_out; }
+    void MapSession::close() { state_->closed = true; }
+    bool MapSession::usable() const { return !state_->timed_out && !state_->closed; }
+
+    bool MapSession::begin(std::string& err) const {
+        if (usable())
+            return true;
+        err = state_->timed_out ? "The iPhone stopped answering on this Messages session."
+                                : "This Messages session has been closed.";
+        return false;
+    }
+
+    bool MapSession::fail(GError*& error, std::string& err) {
+        // Matched by code where GLib reports it, because its message is translated. obexd's is not.
+        const bool unanswered = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ||
+                                g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY) ||
+                                g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT);
+        take_error(error, err);
+        if (unanswered || err.find("Timed out waiting for response") != std::string::npos)
+            state_->timed_out = true;
+        return false;
+    }
+
     bool MapSession::set_folder(const std::string& folder, std::string& err) {
+        std::lock_guard<std::mutex> lock(state_->operation);
+        if (!begin(err))
+            return false;
         // MessageAccess1.SetFolder, deliberately not PBAP's Select.
-        return call_void(state_->bus,
-                         OBEX_NAME,
-                         state_->path,
-                         IFACE_MAP,
-                         "SetFolder",
-                         g_variant_new("(s)", folder.c_str()),
-                         MAP_CALL_TIMEOUT_MS,
-                         &err);
+        GError* error = nullptr;
+        GVariant* reply = g_dbus_connection_call_sync(state_->bus,
+                                                      OBEX_NAME,
+                                                      state_->path.c_str(),
+                                                      IFACE_MAP,
+                                                      "SetFolder",
+                                                      g_variant_new("(s)", folder.c_str()),
+                                                      nullptr,
+                                                      G_DBUS_CALL_FLAGS_NONE,
+                                                      state_->timeouts.call_ms,
+                                                      nullptr,
+                                                      &error);
+        if (!reply)
+            return fail(error, err);
+        g_variant_unref(reply);
+        return true;
     }
 
     std::vector<MapListing> MapSession::list_messages(const std::string& folder, int max, std::string& err) {
         std::vector<MapListing> listings;
+        std::lock_guard<std::mutex> lock(state_->operation);
+        if (!begin(err))
+            return listings;
 
         GVariantBuilder filter;
         g_variant_builder_init(&filter, G_VARIANT_TYPE("a{sv}"));
@@ -91,11 +133,11 @@ namespace tether::bluetooth {
                                                       // not an array of (path, properties) structs.
                                                       G_VARIANT_TYPE("(a{oa{sv}})"),
                                                       G_DBUS_CALL_FLAGS_NONE,
-                                                      MAP_CALL_TIMEOUT_MS,
+                                                      state_->timeouts.call_ms,
                                                       nullptr,
                                                       &error);
         if (!reply) {
-            take_error(error, err);
+            fail(error, err);
             return listings;
         }
 
@@ -149,6 +191,9 @@ namespace tether::bluetooth {
     }
 
     bool MapSession::fetch_bmessage(const std::string& message_path, BMessage& out, std::string& err) {
+        std::lock_guard<std::mutex> lock(state_->operation);
+        if (!begin(err))
+            return false;
         // Message1.Get writes the bMessage to a file and returns the transfer
         // object plus its properties.
         static std::atomic<uint64_t> serial{0};
@@ -170,11 +215,11 @@ namespace tether::bluetooth {
                                                       g_variant_new("(sb)", target.c_str(), TRUE),
                                                       G_VARIANT_TYPE("(oa{sv})"),
                                                       G_DBUS_CALL_FLAGS_NONE,
-                                                      MAP_CALL_TIMEOUT_MS,
+                                                      state_->timeouts.call_ms,
                                                       nullptr,
                                                       &error);
         if (!reply)
-            return take_error(error, err);
+            return fail(error, err);
 
         const gchar* transfer_path = nullptr;
         GVariant* props = nullptr;
@@ -196,7 +241,7 @@ namespace tether::bluetooth {
         }
 
         std::error_code ec;
-        const TransferState state = wait_for_transfer(state_->bus, transfer, MAP_GET_TIMEOUT_SECONDS);
+        const TransferState state = wait_for_transfer(state_->bus, transfer, state_->timeouts.get_seconds);
         if (state == TransferState::Error) {
             err = "message transfer failed";
             std::filesystem::remove(path, ec);
@@ -204,6 +249,11 @@ namespace tether::bluetooth {
         }
         if (state == TransferState::Active) {
             err = "message transfer timed out";
+            // A large attachment is only slow. One that has not sent a byte is not being answered.
+            if (transfer_progress(state_->bus, transfer) > 0)
+                cancel_transfer(state_->bus, transfer);
+            else
+                state_->timed_out = true;
             std::filesystem::remove(path, ec);
             return false;
         }
@@ -230,14 +280,26 @@ namespace tether::bluetooth {
     }
 
     bool MapSession::set_read(const std::string& message_path, bool read, std::string& err) {
-        return call_void(state_->bus,
-                         OBEX_NAME,
-                         message_path,
-                         IFACE_PROPS,
-                         "Set",
-                         g_variant_new("(ssv)", IFACE_MESSAGE, "Read", g_variant_new_boolean(read)),
-                         MAP_CALL_TIMEOUT_MS,
-                         &err);
+        std::lock_guard<std::mutex> lock(state_->operation);
+        if (!begin(err))
+            return false;
+        GError* error = nullptr;
+        GVariant* reply =
+            g_dbus_connection_call_sync(state_->bus,
+                                        OBEX_NAME,
+                                        message_path.c_str(),
+                                        IFACE_PROPS,
+                                        "Set",
+                                        g_variant_new("(ssv)", IFACE_MESSAGE, "Read", g_variant_new_boolean(read)),
+                                        nullptr,
+                                        G_DBUS_CALL_FLAGS_NONE,
+                                        state_->timeouts.call_ms,
+                                        nullptr,
+                                        &error);
+        if (!reply)
+            return fail(error, err);
+        g_variant_unref(reply);
+        return true;
     }
 
     bool MapSession::push_message(const std::string& folder, const std::string& bmessage, std::string& err) {
@@ -245,6 +307,9 @@ namespace tether::bluetooth {
             err = "Refusing to send an empty message.";
             return false;
         }
+        std::lock_guard<std::mutex> lock(state_->operation);
+        if (!begin(err))
+            return false;
 
         static std::atomic<uint64_t> serial{0};
         std::filesystem::path source =
@@ -307,11 +372,11 @@ namespace tether::bluetooth {
                                                       g_variant_new("(ssa{sv})", source.c_str(), folder.c_str(), &args),
                                                       G_VARIANT_TYPE("(oa{sv})"),
                                                       G_DBUS_CALL_FLAGS_NONE,
-                                                      MAP_PUSH_CALL_TIMEOUT_MS,
+                                                      state_->timeouts.push_call_ms,
                                                       nullptr,
                                                       &error);
         if (!reply) {
-            take_error(error, err);
+            fail(error, err);
             std::filesystem::remove(source, ec);
             return false;
         }
@@ -330,7 +395,7 @@ namespace tether::bluetooth {
             return false;
         }
 
-        const TransferState state = wait_for_transfer(state_->bus, transfer, MAP_PUSH_TIMEOUT_SECONDS);
+        const TransferState state = wait_for_transfer(state_->bus, transfer, state_->timeouts.push_seconds);
         std::filesystem::remove(source, ec);
 
         if (state == TransferState::Error) {
@@ -339,8 +404,56 @@ namespace tether::bluetooth {
         }
         if (state == TransferState::Active) {
             // The transfer is still running, so the message may yet be sent.
+            state_->timed_out = true;
             err = "Timed out waiting for the phone to accept the message; it may still be sent.";
             return false;
+        }
+        return true;
+    }
+
+    bool map_session_gone(const std::string& err) {
+        return err.find("UnknownObject") != std::string::npos ||
+               err.find("Transport got disconnected") != std::string::npos ||
+               err.find("Transport is not connected") != std::string::npos;
+    }
+
+    bool MapFolders::list(MapSession& session, int max, std::vector<MapListing>& out, std::string& err) {
+        // Empty means the current folder; a name means that child of it.
+        err.clear();
+        out = session.list_messages(subfolders_ ? FOLDER_INBOX : "", max, err);
+
+        // Some stacks only answer for the folder they are standing in. Walking
+        // into the inbox costs the sent folder but keeps messages working, so it
+        // is worth one attempt before declaring the session dead.
+        if (!err.empty() && subfolders_ && session.usable() && !map_session_gone(err)) {
+            debug::log(WARN, "bluetooth: listing '{}' failed ({}); falling back to the inbox alone", FOLDER_INBOX, err);
+            subfolders_ = false;
+            sent_ = false;
+            std::string nav_err;
+            // Relative: the session is parked on the message root.
+            if (!session.set_folder(FOLDER_INBOX, nav_err))
+                debug::log(WARN, "bluetooth: SetFolder({}) failed: {}", FOLDER_INBOX, nav_err);
+            err.clear();
+            out = session.list_messages("", max, err);
+        }
+        if (!err.empty())
+            return false;
+
+        // Replies sent from the phone itself live in a separate folder and name
+        // the user as their sender, so without this a conversation only ever
+        // shows one side of itself.
+        if (!sent_)
+            return true;
+        std::string sent_err;
+        const auto sent = session.list_messages(FOLDER_SENT, max, sent_err);
+        if (sent_err.empty()) {
+            // An empty sent folder is just a folder with nothing new in it.
+            // Only an error means the phone will not serve it.
+            out.insert(out.end(), sent.begin(), sent.end());
+        } else if (session.usable() && !map_session_gone(sent_err)) {
+            debug::log(
+                WARN, "bluetooth: the sent folder is unavailable ({}); showing received messages only", sent_err);
+            sent_ = false;
         }
         return true;
     }

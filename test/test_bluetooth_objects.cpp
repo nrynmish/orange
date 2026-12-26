@@ -434,7 +434,8 @@ TEST(Capability, ClassicOnlyIphoneBondIsNamedAsSuch) {
           'Paired': <true>,
           'Bonded': <true>,
           'UUIDs': <['00001132-0000-1000-8000-00805f9b34fb', '0000112f-0000-1000-8000-00805f9b34fb']>
-        }
+        },
+        'org.bluez.Bearer.BREDR1': { 'Paired': <true>, 'Bonded': <true> }
       }
     })")
                   .c_str());
@@ -475,7 +476,8 @@ TEST(Capability, ClassicOnlyBondNamesAnotherAdapter) {
           'Paired': <true>,
           'Bonded': <true>,
           'UUIDs': <['00001132-0000-1000-8000-00805f9b34fb', '0000112f-0000-1000-8000-00805f9b34fb']>
-        }
+        },
+        'org.bluez.Bearer.BREDR1': { 'Paired': <true>, 'Bonded': <true> }
       }
     })")
                   .c_str());
@@ -542,7 +544,8 @@ TEST(Capability, NoRepairAdviceWhenTheAdapterCannotAdvertise) {
           'Paired': <true>,
           'Bonded': <true>,
           'UUIDs': <['00001132-0000-1000-8000-00805f9b34fb', '0000112f-0000-1000-8000-00805f9b34fb']>
-        }
+        },
+        'org.bluez.Bearer.BREDR1': { 'Paired': <true>, 'Bonded': <true> }
       }
     })")
                   .c_str());
@@ -590,6 +593,7 @@ TEST(Capability, KnownControllerWithoutBredrScIsNamed) {
     phone.path = "/org/bluez/hci0/dev_02_00_00_00_00_01";
     phone.adapter_path = "/org/bluez/hci0";
     phone.paired = phone.bonded = true;
+    phone.bearer_reported = phone.has_classic_bearer = true;
     phone.uuids = {UUID_MAP_MAS, UUID_PBAP_PSE};
     objects.devices.push_back(phone);
     const auto bonded = warned(resolve_capability(objects));

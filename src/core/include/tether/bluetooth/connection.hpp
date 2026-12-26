@@ -41,6 +41,10 @@ namespace tether::bluetooth {
             std::function<void(const std::vector<Message>& messages, std::optional<int64_t> newest_known)>;
         // Called once per mirrored notification, and when one is dismissed on
         // the phone.
+        // Called after each inbox listing the phone answered, with the wall clock it began at, once its messages
+        // have gone through MessageFn and BackfillFn. Called with nothing while no MAP session is serving
+        // messages, on every tick. Supervisor thread, like NotificationFn.
+        using MapFn = std::function<void(std::optional<int64_t> listed_at)>;
         using NotificationFn = std::function<void(const ancs::Notification&)>;
         using WithdrawFn = std::function<void(uint32_t uid)>;
         // Called whenever the call list or the telephony service's availability changes.
@@ -55,6 +59,9 @@ namespace tether::bluetooth {
 
         // Set before start(); the supervisor thread reads it unguarded.
         void set_backfill_handler(BackfillFn on_backfill);
+
+        // Set before start(), like the backfill handler.
+        void set_map_handler(MapFn on_map);
 
         // Turns notification mirroring on or off in place, on the next supervisor tick.
         void set_ancs_enabled(bool enabled);
@@ -78,6 +85,15 @@ namespace tether::bluetooth {
         // Invokes a mirrored notification's action.
         bool perform_notification_action(uint32_t uid, ancs::ActionId action);
 
+        // Asks the phone to dismiss a notification of the given ANCS session.
+        ancs::DismissRequest dismiss_notification(uint32_t uid, uint64_t session);
+
+        // What the notification history needs beyond the notifications themselves; see AncsClient. Set before
+        // start().
+        using RemovedFn = std::function<void(uint32_t uid, uint64_t session)>;
+        using AppNameFn = std::function<void(const std::string& app_id, const std::string& name)>;
+        void set_history_handlers(RemovedFn on_removed, AppNameFn on_app_name);
+
         // Enables call control.
         void set_call_handler(CallsFn on_calls);
         void set_calls_enabled(bool enabled);
@@ -91,6 +107,8 @@ namespace tether::bluetooth {
         nlohmann::json calls() const;
         // Whether the phone has Hands-Free up.
         bool calls_available() const;
+        // Whether this computer's BlueZ or PipeWire offers call control, or might.
+        bool call_control_supported() const;
 
         // The phone's recent calls, newest first: number, name, type
         void set_call_history_handler(CallsFn on_history);

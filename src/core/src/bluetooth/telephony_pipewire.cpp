@@ -22,6 +22,8 @@ namespace tether::bluetooth {
         constexpr int CALL_TIMEOUT_MS = 5000;
         // How long to leave the session bus alone after finding no service there.
         constexpr int DORMANT_SECONDS = 30;
+        // How long an answer about the service's presence is kept.
+        constexpr int PRESENCE_SECONDS = 10;
 
         // /org/pipewire/Telephony/ag0/call1 -> the owning gateway.
         std::string parent_path(const std::string& path) {
@@ -106,7 +108,43 @@ namespace tether::bluetooth {
                 return snap;
             }
 
+            // The service is registered by the Bluetooth backend at start-up, with or without a phone.
+            CallInterface call_interface() const override {
+                std::lock_guard<std::mutex> lock(mutex_);
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= next_presence_check_) {
+                    next_presence_check_ = now + std::chrono::seconds(PRESENCE_SECONDS);
+                    present_ = name_owned_locked();
+                    if (present_)
+                        next_try_ = {};
+                }
+                return present_ ? CallInterface::Available : CallInterface::Unsupported;
+            }
+
         private:
+            bool name_owned_locked() const {
+                GDBusConnection* conn = ensure_locked();
+                if (!conn)
+                    return false;
+                GVariant* reply = g_dbus_connection_call_sync(conn,
+                                                              "org.freedesktop.DBus",
+                                                              "/org/freedesktop/DBus",
+                                                              "org.freedesktop.DBus",
+                                                              "NameHasOwner",
+                                                              g_variant_new("(s)", PW_NAME),
+                                                              G_VARIANT_TYPE("(b)"),
+                                                              G_DBUS_CALL_FLAGS_NONE,
+                                                              CALL_TIMEOUT_MS,
+                                                              nullptr,
+                                                              nullptr);
+                if (!reply)
+                    return false;
+                gboolean owned = FALSE;
+                g_variant_get(reply, "(b)", &owned);
+                g_variant_unref(reply);
+                return owned;
+            }
+
             GDBusConnection* ensure_locked() const {
                 if (conn_)
                     return conn_;
@@ -157,6 +195,8 @@ namespace tether::bluetooth {
             mutable std::mutex mutex_;
             mutable GDBusConnection* conn_ = nullptr;
             mutable std::chrono::steady_clock::time_point next_try_{};
+            mutable std::chrono::steady_clock::time_point next_presence_check_{};
+            mutable bool present_ = false;
         };
 
     } // namespace

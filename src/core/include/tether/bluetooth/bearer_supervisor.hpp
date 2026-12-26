@@ -76,6 +76,9 @@ namespace tether::bluetooth {
         virtual bool device_paired() const = 0;
         virtual bool classic_connected() const = 0;
         virtual bool le_bearer_available() const = 0;
+        // BlueZ reports no bearers for the device, so le_bearer_available() being false says
+        // nothing about the bond. LE is still worth soliciting, but cannot be dialled apart.
+        virtual bool le_state_unreported() const { return false; }
         virtual bool le_connected() const = 0;
         // Running count of LE links that came up and were lost.
         virtual uint64_t le_link_drops() const = 0;
@@ -96,6 +99,9 @@ namespace tether::bluetooth {
 
         // Whether BlueZ exports a telephony object for the device.
         virtual bool telephony_present() const = 0;
+        // Whether a missing telephony object is worth reconnecting hands-free for. Where nothing offers call control
+        // there never is one, and the audio server's working link would be dropped for nothing.
+        virtual bool call_control_supported() const { return true; }
         // Connects hands-free again over the live BR/EDR link, leaving every other profile alone.
         virtual bool retry_hands_free(std::string& err) = 0;
     };
@@ -106,6 +112,8 @@ namespace tether::bluetooth {
         bool classic_connected = false;
         bool le_connected = false;
         bool le_available = false;
+        // le_available is false because BlueZ cannot say, not because the bond has no LE half.
+        bool le_unreported = false;
         bool le_dialling = false;
         // br/edr unanswered for CLASSIC_STUCK_SECONDS with le connected
         bool classic_stuck = false;
@@ -123,10 +131,14 @@ namespace tether::bluetooth {
     // the only thing that asks the phone for the service. `ancs_absent_since` comes
     // from track_ancs_absence(). Never solicit over a dial still in flight:
     // that is what aborted the connect once per cycle.
-    inline bool
-        should_solicit_ancs(bool ancs_enabled, const BearerStatus& bearer, int64_t now, int64_t ancs_absent_since) {
+    inline bool should_solicit_ancs(
+        bool ancs_enabled, const BearerStatus& bearer, int64_t now, int64_t ancs_absent_since, bool ancs_live = false) {
+        // ANCS may be running over BR/EDR, and there is then nothing left to ask for.
+        if (bearer.le_unreported && ancs_live)
+            return false;
         const bool link_dead = ancs_absent_since >= 0 && now - ancs_absent_since >= ANCS_ABSENT_GRACE_SECONDS;
-        return ancs_enabled && bearer.le_available && !bearer.le_dialling && (!bearer.le_connected || link_dead);
+        return ancs_enabled && (bearer.le_available || bearer.le_unreported) && !bearer.le_dialling &&
+               (!bearer.le_connected || link_dead);
     }
 
     // When the LE link was first seen up with no ANCS subscription, or -1 while

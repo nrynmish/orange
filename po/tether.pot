@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: tether 0.3.10\n"
+"Project-Id-Version: tether 0.3.12\n"
 "Report-Msgid-Bugs-To: zack@bartel.com\n"
-"POT-Creation-Date: 2026-12-20 20:19-0800\n"
+"POT-Creation-Date: 2026-12-26 03:20+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -123,7 +123,6 @@ msgid ""
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "Remembered choice: {}"
 msgstr ""
 
@@ -147,7 +146,6 @@ msgid "Daemon closed the connection before the operation finished.\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid ""
 "The running tetherd is {}, but this is tether {}. Stop it and it\n"
 "restarts on demand:\n"
@@ -203,7 +201,6 @@ msgid "Adapter"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "powered={0} central={1} peripheral={2} advertising={3} class={4}"
 msgstr ""
 
@@ -216,7 +213,6 @@ msgid "wrong"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "secure-connections={}"
 msgstr ""
 
@@ -226,6 +222,10 @@ msgstr ""
 
 #: src/cli/bt_commands.cpp
 msgid "BR/EDR, notifications live"
+msgstr ""
+
+#: src/cli/bt_commands.cpp
+msgid "paired, LE keys not reported by this BlueZ"
 msgstr ""
 
 #: src/cli/bt_commands.cpp src/gtk/devices_view.cpp src/gtk/main.cpp
@@ -282,7 +282,6 @@ msgid "in use"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "Controller {} is not present; using the first powered one instead."
 msgstr ""
 
@@ -335,7 +334,6 @@ msgid "no carrier"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid " signal {}/5"
 msgstr ""
 
@@ -345,6 +343,14 @@ msgstr ""
 
 #: src/cli/bt_commands.cpp
 msgid "Calls (HFP)"
+msgstr ""
+
+#: src/cli/bt_commands.cpp
+msgid "Hands-free link"
+msgstr ""
+
+#: src/cli/bt_commands.cpp
+msgid "Call interface"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
@@ -400,7 +406,6 @@ msgid "No conversations yet. Check 'tether --bt-connection'.\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "({} unread)"
 msgid_plural "({} unread)"
 msgstr[0] ""
@@ -464,7 +469,6 @@ msgid "withheld"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "Expected on or off, e.g. {} on\n"
 msgstr ""
 
@@ -513,29 +517,24 @@ msgid "Claiming %s. If another computer holds it, release it there first.\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "Expected an app, e.g. {} Signal\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid ""
-"No mirrored notification from '{}'. Use its bundle id, e.g. "
-"org.whispersystems.signal\n"
+"No mirrored notification from '{}'. Use its bundle id, e.g. org."
+"whispersystems.signal\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "'{}' is not muted.\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp src/tui/notifications.cpp
-#, c++-format
 msgid "Popups from {} muted."
 msgstr ""
 
 #: src/cli/bt_commands.cpp src/tui/notifications.cpp
-#, c++-format
 msgid "Popups from {} unmuted."
 msgstr ""
 
@@ -558,7 +557,6 @@ msgid "Expected a controller, e.g. --bt-adapter hci1, or --bt-adapter auto\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "No Bluetooth controller matches '{}'. Available:\n"
 msgstr ""
 
@@ -568,7 +566,6 @@ msgid "Controller selection is automatic: the first powered one.\n"
 msgstr ""
 
 #: src/cli/bt_commands.cpp
-#, c++-format
 msgid "Using controller {}."
 msgstr ""
 
@@ -675,12 +672,10 @@ msgid ""
 msgstr ""
 
 #: src/cli/install_commands.cpp
-#, c++-format
 msgid "Writing {} needs root. Run this with sudo.\n"
 msgstr ""
 
 #: src/cli/install_commands.cpp
-#, c++-format
 msgid "Could not write {}.\n"
 msgstr ""
 
@@ -727,12 +722,11 @@ msgstr ""
 #: src/cli/main.cpp
 msgid ""
 "The daemon is not running, and could not be started. Check the log in "
-"$XDG_STATE_HOME/tether, or start it with 'systemctl --user start "
-"tetherd.service'.\n"
+"$XDG_STATE_HOME/tether, or start it with 'systemctl --user start tetherd."
+"service'.\n"
 msgstr ""
 
 #: src/cli/main.cpp
-#, c++-format
 msgid "No daemon answered at {}:{}.\n"
 msgstr ""
 
@@ -745,12 +739,10 @@ msgid "shown on every network"
 msgstr ""
 
 #: src/cli/network_commands.cpp
-#, c++-format
 msgid "shown on {}"
 msgstr ""
 
 #: src/cli/network_commands.cpp
-#, c++-format
 msgid "hidden on {} (tether --trust-network)"
 msgstr ""
 
@@ -1258,17 +1250,14 @@ msgid "no"
 msgstr ""
 
 #: src/cli/share_commands.cpp
-#, c++-format
 msgid "No paired device named {}. Run 'tether status' to see them.\n"
 msgstr ""
 
 #: src/cli/share_commands.cpp
-#, c++-format
 msgid "More than one device is named {}; pass its fingerprint instead.\n"
 msgstr ""
 
 #: src/cli/share_commands.cpp
-#, c++-format
 msgid "Transfer Failed: {}"
 msgstr ""
 
@@ -1334,6 +1323,14 @@ msgstr ""
 
 #: src/core/src/bluetooth/bearer_supervisor.cpp
 msgid ""
+"Connected. This version of BlueZ does not report whether the pairing has LE "
+"keys. Notifications start once the iPhone offers them; if they do not, open "
+"Settings > Bluetooth > (i) on the iPhone and check Share System "
+"Notifications."
+msgstr ""
+
+#: src/core/src/bluetooth/bearer_supervisor.cpp
+msgid ""
 "The iPhone keeps refusing the Bluetooth connection. Turn Bluetooth off and "
 "back on on the iPhone — that clears it even when the permissions are already "
 "on. Re-pairing is not the fix."
@@ -1354,7 +1351,10 @@ msgid "Connected. Notification mirroring is disabled."
 msgstr ""
 
 #: src/core/src/bluetooth/bearer_supervisor.cpp
-#, c++-format
+msgid "Connected over BR/EDR and LE."
+msgstr ""
+
+#: src/core/src/bluetooth/bearer_supervisor.cpp
 msgid ""
 "Connected, but this pairing has no LE keys, so notifications are "
 "unavailable. This is usually the Bluetooth adapter. Run tether --bt-status "
@@ -1366,10 +1366,6 @@ msgid ""
 "Connected. Waiting for the iPhone to open the LE link that carries "
 "notifications. If it does not, open Settings > Bluetooth > (i) on the iPhone "
 "and check Share System Notifications."
-msgstr ""
-
-#: src/core/src/bluetooth/bearer_supervisor.cpp
-msgid "Connected over BR/EDR and LE."
 msgstr ""
 
 #: src/core/src/bluetooth/connection.cpp
@@ -1423,7 +1419,6 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/groups.cpp
-#, c++-format
 msgid "The roster for this group contains an unusable address: {}"
 msgstr ""
 
@@ -1443,22 +1438,107 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/groups.cpp
-#, c++-format
 msgid "\"{}\" is not in your contacts."
 msgstr ""
 
 #: src/core/src/bluetooth/groups.cpp
-#, c++-format
 msgid "\"{}\" matches more than one contact address."
 msgstr ""
 
 #: src/core/src/bluetooth/groups.cpp
-#, c++-format
 msgid "\"{0}\" resolved to an unusable address: {1}"
 msgstr ""
 
 #: src/core/src/bluetooth/groups.cpp
 msgid "No recipients could be resolved for this group."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp src/gtk/calls_view.cpp
+#: src/tui/calls.cpp
+msgid "Call control is off. Turn it on with 'tether --bt-calls-enable on'."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Call control is off, and this computer's PipeWire and BlueZ offer none."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid ""
+"The iPhone's Hands-Free link is up and {} holds it, but this computer's "
+"PipeWire and BlueZ offer no call control. It takes PipeWire 1.4 or BlueZ "
+"5.87. The pairing is fine."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid ""
+"This computer's PipeWire and BlueZ offer no call control. It takes PipeWire "
+"1.4 or BlueZ 5.87. The pairing is fine."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp src/core/src/bluetooth/telephony.cpp
+msgid "The iPhone has not connected Hands-Free to this computer."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Connecting to the iPhone's Hands-Free service."
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp src/gtk/devices_view.cpp
+#: src/tui/devices.cpp
+msgid "Off"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Not supported on this computer"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Waiting for the iPhone"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Connecting"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp src/gtk/devices_view.cpp
+#: src/tui/devices.cpp
+msgid "Ready"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp src/gtk/devices_view.cpp
+#: src/tui/devices.cpp
+msgid "Connected"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Not detected"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Unknown"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Available"
+msgstr ""
+
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "None"
+msgstr ""
+
+#. TRANSLATORS: {} is "Off", "Ready", "Not supported on this computer"...
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Call control: {}"
+msgstr ""
+
+#. TRANSLATORS: The Bluetooth link calls use. {} is "Connected (WirePlumber)", "Not detected"...
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Hands-free link: {}"
+msgstr ""
+
+#. TRANSLATORS: What Tether controls calls through. {} is "Available (PipeWire)", "None"...
+#: src/core/src/bluetooth/hands_free.cpp
+msgid "Call interface: {}"
 msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
@@ -1485,9 +1565,9 @@ msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
 msgid ""
-"Notification mirroring needs BlueZ's experimental bearer API "
-"(org.bluez.Bearer.LE1), which bluetoothd is not exposing. Set this up before "
-"pairing: a bond made without it has no LE half."
+"Notification mirroring needs BlueZ's experimental bearer API (org.bluez."
+"Bearer.LE1), which bluetoothd is not exposing. Set this up before pairing: a "
+"bond made without it has no LE half."
 msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
@@ -1495,11 +1575,17 @@ msgid "Bearer API support is unconfirmed until a device is bonded."
 msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
-#, c++-format
 msgid ""
 "This Bluetooth adapter is known to pair without Secure Connections, so "
 "iPhone notifications cannot work on it and re-pairing will not change that. "
 "Messages and contacts still work. See {}"
+msgstr ""
+
+#: src/core/src/bluetooth/objects.cpp
+msgid ""
+"This version of BlueZ does not report whether a bond has LE keys, so that is "
+"unknown until the iPhone opens an encrypted LE link. This alone is no reason "
+"to pair again."
 msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
@@ -1521,7 +1607,6 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
-#, c++-format
 msgid ""
 "Delete this computer on the iPhone (Forget This Device) and pair again. If "
 "it is still BR/EDR only, this adapter cannot do Secure Connections and needs "
@@ -1529,7 +1614,6 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/objects.cpp
-#, c++-format
 msgid ""
 "If every attempt gives a BR/EDR-only bond, this controller may not support "
 "Secure Connections on BR/EDR; try another with tether --bt-adapter {} and "
@@ -1559,7 +1643,6 @@ msgid "Could not prepare the ANCS advertisement."
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid "Could not advertise for ANCS: {}"
 msgstr ""
 
@@ -1569,7 +1652,6 @@ msgid "Bluetooth is unavailable."
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid ""
 "{0} wants to pair.\n"
 "\n"
@@ -1587,11 +1669,11 @@ msgid "Confirm"
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp src/gtk/messages_view.cpp
+#: src/gtk/notifications_view.cpp
 msgid "Cancel"
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid ""
 "Device {} is not visible to BlueZ. Unlock the iPhone and open its Bluetooth "
 "settings so it is discoverable, then try again."
@@ -1602,7 +1684,6 @@ msgid "Could not register a Bluetooth pairing agent."
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid ""
 "The pairing code could not be shown for confirmation: this computer has no "
 "display, and whatever started the pairing did not answer either. Run tether "
@@ -1618,7 +1699,6 @@ msgid "The iPhone declined the pairing request."
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid ""
 "The iPhone refused the connection before pairing started{0}. Delete every "
 "entry for this computer on the iPhone (Settings -> Bluetooth, there can be "
@@ -1630,12 +1710,10 @@ msgid "Pairing did not complete. Confirm the prompt on the iPhone."
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid "Pairing failed: {}"
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid "Paired with {}."
 msgstr ""
 
@@ -1655,12 +1733,10 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid "Device {} is not known to BlueZ."
 msgstr ""
 
 #: src/core/src/bluetooth/pairing.cpp
-#, c++-format
 msgid "Could not remove the bond: {}"
 msgstr ""
 
@@ -1697,7 +1773,6 @@ msgstr ""
 
 #. TRANSLATORS: {} is an iPhone Settings toggle name.
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid ""
 "Enable \"{}\" for this computer in the iPhone's Settings > Bluetooth > (i). "
 "This is a permission, not a pairing problem."
@@ -1705,7 +1780,6 @@ msgstr ""
 
 #. TRANSLATORS: {0} is Messages or Contacts, {1} is the profile name (map or pbap).
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid ""
 "{0} is unavailable because another computer is using the iPhone's {1} "
 "session. Disconnect it there, then this will connect on its own."
@@ -1713,16 +1787,13 @@ msgstr ""
 
 #. TRANSLATORS: {} is Messages or Contacts.
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid ""
-"{} cannot connect because the kernel has L2CAP ERTM disabled "
-"(bluetooth.disable_ertm). Run tether --bt-setup; nothing is wrong on the "
-"iPhone."
+"{} cannot connect because the kernel has L2CAP ERTM disabled (bluetooth."
+"disable_ertm). Run tether --bt-setup; nothing is wrong on the iPhone."
 msgstr ""
 
 #. TRANSLATORS: {0} is Messages or Contacts, {1} is an iPhone Settings toggle name.
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid ""
 "{0} could not be fetched from the iPhone. Usually another computer holds the "
 "phone's Bluetooth session, or \"{1}\" is off in Settings > Bluetooth > (i). "
@@ -1730,12 +1801,10 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid "{} is unreachable; waiting for the iPhone to come back."
 msgstr ""
 
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid ""
 "{} needs BlueZ's OBEX daemon, which is not installed on this computer. "
 "Install it (bluez-obex on Arch, bluez-obexd on Debian and Ubuntu). Nothing "
@@ -1743,7 +1812,6 @@ msgid ""
 msgstr ""
 
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid "{} could not be opened."
 msgstr ""
 
@@ -1757,12 +1825,10 @@ msgid "Messages and contacts"
 msgstr ""
 
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid "{} released while this computer is locked or idle."
 msgstr ""
 
 #: src/core/src/bluetooth/profile_supervisor.cpp
-#, c++-format
 msgid "{} released on this computer."
 msgstr ""
 
@@ -1772,14 +1838,6 @@ msgstr ""
 
 #: src/core/src/bluetooth/profile_supervisor.cpp
 msgid "Opening messages and contacts..."
-msgstr ""
-
-#: src/core/src/bluetooth/telephony.cpp
-msgid "The iPhone has not connected Hands-Free to this computer."
-msgstr ""
-
-#: src/core/src/bluetooth/telephony.cpp
-msgid "Connecting to the iPhone's Hands-Free service."
 msgstr ""
 
 #: src/core/src/bluetooth/telephony.cpp
@@ -1856,12 +1914,10 @@ msgid "Could not reach the Tether daemon."
 msgstr ""
 
 #: src/core/src/outbox_delivery.cpp
-#, c++-format
 msgid "Sent {}"
 msgstr ""
 
 #: src/core/src/outbox_delivery.cpp
-#, c++-format
 msgid "Send failed: {}"
 msgstr ""
 
@@ -1870,7 +1926,6 @@ msgid "unknown error"
 msgstr ""
 
 #: src/core/src/outbox_delivery.cpp
-#, c++-format
 msgid "{} was not delivered: the phone did not wake."
 msgstr ""
 
@@ -1880,13 +1935,11 @@ msgstr ""
 
 #. TRANSLATORS: {0} is a file name, {1} a device name.
 #: src/core/src/outbox_delivery.cpp
-#, c++-format
 msgid "Queued {0}: it will arrive when {1} wakes."
 msgstr ""
 
 #. TRANSLATORS: {0} is the device name, {1} is a shortened key fingerprint.
 #: src/core/src/tcp_server.cpp
-#, c++-format
 msgid "{0} ({1}) wants to pair with this device."
 msgstr ""
 
@@ -1929,26 +1982,22 @@ msgid "iPhone messages are not arriving"
 msgstr ""
 
 #: src/daemon/message_popups.cpp
-#, c++-format
 msgid "{0} and {1} other"
 msgid_plural "{0} and {1} others"
 msgstr[0] ""
 msgstr[1] ""
 
 #: src/daemon/message_popups.cpp
-#, c++-format
 msgid "{0} and {1}"
 msgstr ""
 
 #: src/daemon/message_popups.cpp
-#, c++-format
 msgid "{} new message"
 msgid_plural "{} new messages"
 msgstr[0] ""
 msgstr[1] ""
 
 #: src/daemon/notification.cpp
-#, c++-format
 msgid ""
 "A paired device is on {}. Tether stays hidden on networks you have not "
 "trusted."
@@ -1967,7 +2016,6 @@ msgid "Not now"
 msgstr ""
 
 #: src/daemon/notification.cpp
-#, c++-format
 msgid "{} file arrived"
 msgid_plural "{} files arrived"
 msgstr[0] ""
@@ -2002,7 +2050,6 @@ msgid "Copy Code"
 msgstr ""
 
 #: src/daemon/notification.cpp
-#, c++-format
 msgid "Open in {}"
 msgstr ""
 
@@ -2042,16 +2089,11 @@ msgstr ""
 #. TRANSLATORS: Spoken name of the call button beside a phone number.
 #: src/gtk/calls_view.cpp src/gtk/contacts_view.cpp src/tui/calls.cpp
 #: src/tui/contacts.cpp
-#, c++-format
 msgid "Call {}"
 msgstr ""
 
 #: src/gtk/calls_view.cpp src/tui/calls.cpp
 msgid "No calls."
-msgstr ""
-
-#: src/gtk/calls_view.cpp src/tui/calls.cpp
-msgid "Call control is off. Turn it on with 'tether --bt-calls-enable on'."
 msgstr ""
 
 #: src/gtk/calls_view.cpp
@@ -2076,7 +2118,6 @@ msgstr ""
 
 #. TRANSLATORS: Spoken name of the copy button beside a phone number or email.
 #: src/gtk/contacts_view.cpp
-#, c++-format
 msgid "Copy {}"
 msgstr ""
 
@@ -2091,7 +2132,6 @@ msgstr ""
 #. TRANSLATORS: Spoken name of the message button beside a phone
 #. number or email.
 #: src/gtk/contacts_view.cpp
-#, c++-format
 msgid "Message {}"
 msgstr ""
 
@@ -2134,10 +2174,6 @@ msgstr ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
 msgid "Scanning for nearby devices..."
-msgstr ""
-
-#: src/gtk/devices_view.cpp src/tui/devices.cpp
-msgid "Off"
 msgstr ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
@@ -2191,8 +2227,8 @@ msgstr ""
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
 msgid ""
 "The buds are handed over by disconnecting them. For Apple's own handoff, put "
-"DeviceID = bluetooth:004C:0000:0000 under [General] in /etc/bluetooth/"
-"main.conf and restart bluetooth."
+"DeviceID = bluetooth:004C:0000:0000 under [General] in /etc/bluetooth/main."
+"conf and restart bluetooth."
 msgstr ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
@@ -2232,7 +2268,6 @@ msgid "Device is offline. Make sure it is switched on and on the same network."
 msgstr ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Found at {0}:{1}"
 msgstr ""
 
@@ -2285,13 +2320,11 @@ msgstr ""
 
 #. TRANSLATORS: {} is a file name.
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Sending {}…"
 msgstr ""
 
 #. TRANSLATORS: {0} is the current file's position, {1} the batch size.
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "({0} of {1})"
 msgstr ""
 
@@ -2334,7 +2367,6 @@ msgid ""
 msgstr ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Tether is hidden on {}, a network you have not trusted."
 msgstr ""
 
@@ -2371,10 +2403,6 @@ msgid "No device is connected."
 msgstr ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-msgid "Connected"
-msgstr ""
-
-#: src/gtk/devices_view.cpp src/tui/devices.cpp
 msgid "Offline"
 msgstr ""
 
@@ -2392,7 +2420,6 @@ msgstr ""
 
 #. TRANSLATORS: {0} is the name of the device being paired with.
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Waiting for approval on {0}..."
 msgstr ""
 
@@ -2418,13 +2445,8 @@ msgstr ""
 msgid "Pair request was rejected."
 msgstr ""
 
-#: src/gtk/devices_view.cpp src/tui/devices.cpp
-msgid "Ready"
-msgstr ""
-
 #. TRANSLATORS: {0} is how many were sent, {1} the batch size.
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Sent {0} of {1} file."
 msgid_plural "Sent {0} of {1} files."
 msgstr[0] ""
@@ -2432,14 +2454,12 @@ msgstr[1] ""
 
 #. TRANSLATORS: {} is how many files wait for the phone to wake.
 #: src/gtk/devices_view.cpp
-#, c++-format
 msgid "Queued {} file: it will arrive when the phone wakes."
 msgid_plural "Queued {} files: they will arrive when the phone wakes."
 msgstr[0] ""
 msgstr[1] ""
 
 #: src/gtk/devices_view.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Skipped {} non-file item."
 msgid_plural "Skipped {} non-file items."
 msgstr[0] ""
@@ -2652,6 +2672,12 @@ msgid "Forget"
 msgstr ""
 
 #: src/gtk/main.cpp
+msgid "{} unread notification"
+msgid_plural "{} unread notifications"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/gtk/main.cpp
 msgid "Expand sidebar"
 msgstr ""
 
@@ -2704,7 +2730,6 @@ msgid "FILE…"
 msgstr ""
 
 #: src/gtk/messages_view.cpp src/gtk/tray.cpp src/tui/main.cpp
-#, c++-format
 msgid "{} unread message"
 msgid_plural "{} unread messages"
 msgstr[0] ""
@@ -2712,13 +2737,11 @@ msgstr[1] ""
 
 #. TRANSLATORS: Read aloud before a message you sent, {} is the message.
 #: src/gtk/messages_view.cpp
-#, c++-format
 msgid "Sent: {}"
 msgstr ""
 
 #. TRANSLATORS: Read aloud before a message you received, {} is the message.
 #: src/gtk/messages_view.cpp
-#, c++-format
 msgid "Received: {}"
 msgstr ""
 
@@ -2804,33 +2827,112 @@ msgstr ""
 msgid "Retry"
 msgstr ""
 
-#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
-#: src/tui/settings.cpp
-#, c++-format
-msgid "Unmute {}"
+#: src/gtk/notifications_view.cpp
+msgid "Unread"
 msgstr ""
 
-#. TRANSLATORS: Spoken name of the button that stops desktop popups from the named app.
 #: src/gtk/notifications_view.cpp src/tui/notifications.cpp
-#, c++-format
-msgid "Mute {} popups"
+msgid "Remove from this computer"
+msgstr ""
+
+#. TRANSLATORS: Spoken name of the button that removes the named app's notification from this computer.
+#: src/gtk/notifications_view.cpp
+msgid "Remove {} notification from this computer"
+msgstr ""
+
+#. TRANSLATORS: Opens a Linux application, {} is its name.
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+msgid "Open {}"
+msgstr ""
+
+#. TRANSLATORS: Copies a one-time password, {} is the code itself.
+#: src/gtk/notifications_view.cpp
+msgid "Copy code {}"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "Copy text"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+msgid "Waiting for the iPhone…"
 msgstr ""
 
 #: src/gtk/notifications_view.cpp src/tui/notifications.cpp
 msgid "Dismiss on the iPhone"
 msgstr ""
 
-#. TRANSLATORS: Spoken name of the dismiss button on a notification from the named app.
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+msgid "No longer on the iPhone"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+#: src/tui/settings.cpp
+msgid "Unmute {}"
+msgstr ""
+
+#. TRANSLATORS: Spoken name of the button that stops desktop popups from the named app.
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+msgid "Mute {} popups"
+msgstr ""
+
 #: src/gtk/notifications_view.cpp
-#, c++-format
-msgid "Dismiss {} notification"
+msgid "All apps"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "No unread notifications."
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "No matching notifications."
 msgstr ""
 
 #: src/gtk/notifications_view.cpp src/tui/notifications.cpp
-msgid "New notification"
+msgid "Clear all notifications?"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "Clear all notifications from {}?"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid ""
+"They are deleted from this computer, whatever is searched for or filtered. "
+"The iPhone keeps its copies."
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "Clear"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "App"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "Search notifications"
+msgstr ""
+
+#. TRANSLATORS: Filter showing every notification, beside "Unread".
+#: src/gtk/notifications_view.cpp
+msgid "All"
 msgstr ""
 
 #: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+msgid "Clear all"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+msgid "Mark all read"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "Apps"
+msgstr ""
+
+#: src/gtk/notifications_view.cpp src/tui/notifications.cpp
+#: src/ui_common/notification_inbox.cpp
 msgid "The iPhone would not take the dismissal."
 msgstr ""
 
@@ -2840,6 +2942,10 @@ msgstr ""
 
 #: src/gtk/notifications_view.cpp src/tui/notifications.cpp
 msgid "Notification mirroring is unavailable."
+msgstr ""
+
+#: src/gtk/notifications_view.cpp
+msgid "Show more"
 msgstr ""
 
 #: src/gtk/settings_view.cpp
@@ -3105,13 +3211,11 @@ msgstr ""
 
 #. TRANSLATORS: {} is the iPhone's name. Stops Bluetooth without unpairing.
 #: src/gtk/tray.cpp
-#, c++-format
 msgid "Disconnect {}"
 msgstr ""
 
 #. TRANSLATORS: {} is the iPhone's name.
 #: src/gtk/tray.cpp
-#, c++-format
 msgid "Connect {}"
 msgstr ""
 
@@ -3121,7 +3225,6 @@ msgstr ""
 
 #. TRANSLATORS: {} is a Wi-Fi or network connection name.
 #: src/gtk/tray.cpp src/gtk/ui_util.cpp src/tui/devices.cpp
-#, c++-format
 msgid "Show Tether on {}"
 msgstr ""
 
@@ -3132,7 +3235,6 @@ msgstr ""
 #. TRANSLATORS: {} is a transport name, "Wi-Fi" or "Bluetooth", or a device name.
 #. TRANSLATORS: {} is a transport name, "Wi-Fi" or "Bluetooth".
 #: src/gtk/tray.cpp src/gtk/ui_util.cpp src/tui/main.cpp
-#, c++-format
 msgid "{}: {}"
 msgstr ""
 
@@ -3157,7 +3259,6 @@ msgid "Modes: off, transparency, adaptive, anc"
 msgstr ""
 
 #: src/tui/devices.cpp
-#, c++-format
 msgid "Found {}. Select it under BLUETOOTH to pair."
 msgstr ""
 
@@ -3258,7 +3359,6 @@ msgid "Press i to write a message"
 msgstr ""
 
 #: src/tui/main.cpp
-#, c++-format
 msgid "Not a command: {}"
 msgstr ""
 
@@ -3276,18 +3376,39 @@ msgstr ""
 msgid "tether-tui needs a terminal."
 msgstr ""
 
+#: src/tui/notifications.cpp
+msgid "Code: {}"
+msgstr ""
+
+#: src/tui/notifications.cpp
+msgid "Mark as unread"
+msgstr ""
+
+#: src/tui/notifications.cpp
+msgid "Mark as read"
+msgstr ""
+
+#: src/tui/notifications.cpp
+msgid "Show all notifications"
+msgstr ""
+
+#: src/tui/notifications.cpp
+msgid "Show only unread"
+msgstr ""
+
+#: src/tui/notifications.cpp
+msgid "They are deleted from this computer. The iPhone keeps its copies."
+msgstr ""
+
 #: src/tui/settings.cpp
-#, c++-format
 msgid "Hide on {} (connected)"
 msgstr ""
 
 #: src/tui/settings.cpp
-#, c++-format
 msgid "Trust {} (connected)"
 msgstr ""
 
 #: src/tui/settings.cpp
-#, c++-format
 msgid "Forget {}"
 msgstr ""
 
@@ -3296,7 +3417,6 @@ msgid "Muted apps"
 msgstr ""
 
 #: src/tui/settings.cpp
-#, c++-format
 msgid "Settings: {}"
 msgstr ""
 
@@ -3325,6 +3445,55 @@ msgstr ""
 #: src/ui_common/message_format.cpp
 #, no-c-format
 msgid "%A, %b %-d"
+msgstr ""
+
+#. TRANSLATORS: Heading for one-time passwords that arrived as text messages.
+#: src/ui_common/notification_inbox.cpp
+msgid "SMS codes (OTP)"
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "New notification"
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid ""
+"The iPhone did not confirm the dismissal. The notification may still be "
+"there."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "The iPhone does not allow this notification to be dismissed from here."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "The iPhone is not connected for notifications."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "The iPhone has not listed this notification since it reconnected."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "This notification is no longer on the iPhone."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "Too many requests are waiting for the iPhone. Try again."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "{} notification was not dismissed."
+msgid_plural "{} notifications were not dismissed."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "No matching app is installed on this computer."
+msgstr ""
+
+#: src/ui_common/notification_inbox.cpp
+msgid "The app could not be opened."
 msgstr ""
 
 #. TRANSLATORS: Left earbud, read aloud by screen readers before its battery level.
@@ -3377,13 +3546,11 @@ msgstr ""
 
 #. TRANSLATORS: Cellular signal strength read aloud, {} is 0 to 5.
 #: src/ui_common/ui_text.cpp
-#, c++-format
 msgid "signal {} of 5"
 msgstr ""
 
 #. TRANSLATORS: The iPhone's battery level read aloud, {} is like "80%".
 #: src/ui_common/ui_text.cpp
-#, c++-format
 msgid "battery {}"
 msgstr ""
 

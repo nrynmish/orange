@@ -2,6 +2,7 @@
 #include "contact_completion.hpp"
 #include "daemon_client.hpp"
 #include "ui_util.hpp"
+#include <tether/bluetooth/hands_free.hpp>
 #include <tether/i18n.hpp>
 
 #include <ctime>
@@ -279,11 +280,13 @@ namespace tether::ui {
             const std::string reason = calls.is_object() ? calls.value("reason", "") : "";
             const std::string audio = calls.is_object() ? calls.value("audio", "") : "";
             g_calls.audio_routable = !audio.empty() && audio != "active";
+            const std::string details = bluetooth::hands_free_details(event);
             set_text(g_calls.status_label,
                      g_calls.available
                          ? std::string(_("No calls.")) + (reason.empty() ? "" : "\n" + reason)
-                         : (reason.empty() ? _("Call control is off. Turn it on with 'tether --bt-calls-enable on'.")
-                                           : reason));
+                         : (!details.empty() ? details
+                            : reason.empty() ? _("Call control is off. Turn it on with 'tether --bt-calls-enable on'.")
+                                             : reason));
             if (g_calls.visible)
                 request_calls();
             return false;

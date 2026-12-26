@@ -134,6 +134,9 @@ namespace tether::bluetooth {
         pbap_retried_ = false;
         next_attempt_ = 0;
         absent_backoff_ = 0;
+        // The link took the old channel with it, so there is nothing left to wait for.
+        silent_maps_ = 0;
+        map_not_before_ = 0;
         status_.map_open = false;
         status_.pbap_open = false;
     }
@@ -146,6 +149,14 @@ namespace tether::bluetooth {
         status_.map_open = false;
         // Reopen on the next tick rather than waiting out the steady poll.
         next_attempt_ = 0;
+    }
+
+    void ProfileSupervisor::drop_silent_map(int64_t now) {
+        drop_map();
+        const int wait = std::min(MAP_SILENT_WAIT_SECONDS << std::min(silent_maps_, 8), MAP_SILENT_WAIT_MAX_SECONDS);
+        ++silent_maps_;
+        map_not_before_ = now + wait;
+        debug::log(INFO, "bluetooth: next MAP session in {}s", wait);
     }
 
     void ProfileSupervisor::set_held(bool map, bool pbap, bool by_inactivity) {
@@ -236,9 +247,14 @@ namespace tether::bluetooth {
         const bool map_done = status_.map_open || status_.map_held;
         const bool pbap_done = status_.pbap_open || status_.pbap_held;
 
-        if ((!map_done || !pbap_done) && now >= next_attempt_) {
-            if (!map_done)
+        const bool map_due = !map_done && now >= map_not_before_;
+
+        if ((map_due || !pbap_done) && now >= next_attempt_) {
+            if (map_due) {
                 status_.map_open = open_profile("map", map_path_, status_.map_error, map_retried_);
+                if (status_.map_open)
+                    ++map_generation_;
+            }
             if (!pbap_done)
                 status_.pbap_open = open_profile("pbap", pbap_path_, status_.pbap_error, pbap_retried_);
             if (status_.map_open || status_.pbap_open)

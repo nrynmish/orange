@@ -101,6 +101,11 @@ namespace tether::bluetooth {
             N_("The LE link for notifications keeps dropping. The pairing may be out of date: remove it on both the "
                "iPhone and this computer, then pair again.");
 
+        constexpr const char* LE_UNREPORTED_REASON =
+            N_("Connected. This version of BlueZ does not report whether the pairing has LE keys. Notifications start "
+               "once the iPhone offers them; if they do not, open Settings > Bluetooth > (i) on the iPhone and check "
+               "Share System Notifications.");
+
     } // namespace
 
     BearerSupervisor::BearerSupervisor(BearerOps& ops, bool ancs_enabled) : ops_(ops), ancs_enabled_(ancs_enabled) {}
@@ -161,6 +166,7 @@ namespace tether::bluetooth {
             status_.classic_connected = false;
             status_.le_connected = false;
             status_.le_available = false;
+            status_.le_unreported = false;
             status_.le_dialling = ops_.le_connect_outstanding();
             classic_connected_since_ = -1;
             classic_stuck_since_ = -1;
@@ -172,7 +178,8 @@ namespace tether::bluetooth {
         track_le_drops(now);
         status_.classic_connected = ops_.classic_connected();
         status_.le_available = ops_.le_bearer_available();
-        status_.le_connected = status_.le_available && ops_.le_connected();
+        status_.le_unreported = !status_.le_available && ops_.le_state_unreported();
+        status_.le_connected = (status_.le_available || status_.le_unreported) && ops_.le_connected();
         if (status_.le_connected) {
             le_down_since_ = -1;
             solicited_since_le_down_ = false;
@@ -260,7 +267,10 @@ namespace tether::bluetooth {
 
         // Classic is up.
         track_classic_stuck(now, false);
-        if (calls_enabled_ && !ops_.telephony_present()) {
+        if (calls_enabled_ && !ops_.telephony_present() && !ops_.call_control_supported()) {
+            // Should support appear, the phone gets the whole grace period again.
+            telephony_absent_since_ = -1;
+        } else if (calls_enabled_ && !ops_.telephony_present()) {
             if (telephony_absent_since_ < 0)
                 telephony_absent_since_ = now;
             if (!hfp_retry_spent_ && now - telephony_absent_since_ >= HFP_ABSENT_SECONDS) {
@@ -278,6 +288,12 @@ namespace tether::bluetooth {
         // LE is only worth attempting once the ACL has settled.
         if (!ancs_enabled_) {
             status_.reason = _("Connected. Notification mirroring is disabled.");
+            return !(status_ == previous);
+        }
+
+        if (status_.le_unreported) {
+            // Device1.Connect picks the transport itself here, so LE is left to the solicitation.
+            status_.reason = status_.le_connected ? _("Connected over BR/EDR and LE.") : _(LE_UNREPORTED_REASON);
             return !(status_ == previous);
         }
 

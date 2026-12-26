@@ -12,6 +12,13 @@ namespace tether::bluetooth {
     // pages the phone, which holds the radio and starves other Bluetooth audio.
     inline constexpr int PROFILE_ABSENT_BACKOFF_MAX_SECONDS = 300;
 
+    // How long a MAP session the phone stopped answering is left alone before the next one is opened. obexd asks
+    // the phone to disconnect and waits 10 seconds for an answer before it closes the channel, and the iPhone
+    // refuses a second MAP session while the first is up. Doubles each time in a row it happens, because every
+    // silent session also holds up the thread notifications arrive on.
+    inline constexpr int MAP_SILENT_WAIT_SECONDS = 15;
+    inline constexpr int MAP_SILENT_WAIT_MAX_SECONDS = 120;
+
     // Why an OBEX session could not be opened. Forbidden and Busy look alike from a distance, and reporting one as the
     // other sends the user off re-pairing for nothing.
     enum class ObexError {
@@ -97,6 +104,15 @@ namespace tether::bluetooth {
         // the link itself is still up. The next tick reopens it.
         void drop_map();
 
+        // Drops a MAP session the phone stopped answering, and holds the next one back.
+        void drop_silent_map(int64_t now);
+        // The phone answered on the MAP session, which ends the run of silent ones.
+        void map_answered() { silent_maps_ = 0; }
+
+        // Counts the MAP sessions opened. obexd reuses paths once it restarts, so a path alone does not tell a
+        // new session from the last one.
+        uint64_t map_generation() const { return map_generation_; }
+
         // A held profile has its session removed and is not reopened until the
         // hold is lifted. `by_inactivity` only changes the reason shown.
         void set_held(bool map, bool pbap, bool by_inactivity);
@@ -117,6 +133,9 @@ namespace tether::bluetooth {
         bool pbap_retried_ = false;
         int64_t next_attempt_ = 0;
         int absent_backoff_ = 0;
+        int silent_maps_ = 0;
+        int64_t map_not_before_ = 0;
+        uint64_t map_generation_ = 0;
         bool opened_once_ = false;
         bool held_by_inactivity_ = false;
     };

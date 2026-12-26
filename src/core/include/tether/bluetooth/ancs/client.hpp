@@ -33,6 +33,8 @@ namespace tether::bluetooth::ancs {
         using WithdrawFn = std::function<void(uint32_t uid)>;
         // Reported when readiness changes; `reason` is shown to the user.
         using StatusFn = std::function<void(bool ready, const std::string& reason)>;
+        using RemovedFn = std::function<void(uint32_t uid, uint64_t session)>;
+        using AppNameFn = std::function<void(const std::string& app_id, const std::string& name)>;
 
         AncsClient(BluezMonitor& monitor, NotificationFn on_notification, WithdrawFn on_withdraw, StatusFn on_status);
         ~AncsClient();
@@ -62,6 +64,10 @@ namespace tether::bluetooth::ancs {
         // Called from any thread when something arrives that pump() should process. Set before the first tick.
         void set_inbox_wake(std::function<void()> wake);
 
+        // `on_removed` hears only what the phone itself reported gone, unlike WithdrawFn. `on_app_name` hears each
+        // display name the phone gives. Set before the first tick.
+        void set_history_handlers(RemovedFn on_removed, AppNameFn on_app_name);
+
         bool ready() const;
         // Whether a notification subscription is held. tick()'s thread only.
         bool subscribed() const;
@@ -69,6 +75,10 @@ namespace tether::bluetooth::ancs {
 
         // Queues a notification's positive or negative action. ANCS offers only these two.
         bool perform_action(uint32_t uid, ActionId action);
+
+        // Queues the negative action for a notification of `session`. The caller has checked clears_on_dismiss();
+        // so does this, for a notification still retained here. Safe from any thread.
+        DismissRequest dismiss(uint32_t uid, uint64_t session);
 
         // Newest first. Safe from any thread.
         std::vector<Notification> recent_notifications(size_t limit = 50) const;

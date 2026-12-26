@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include <tether/bluetooth/hands_free.hpp>
 #include <tether/i18n.hpp>
 #include <ui_text.hpp>
 
@@ -170,11 +171,12 @@ namespace tether::tui {
                     const std::string reason = calls.is_object() ? calls.value("reason", "") : "";
                     const std::string audio = calls.is_object() ? calls.value("audio", "") : "";
                     audio_routable_ = !audio.empty() && audio != "active";
-                    status_ =
-                        available_
-                            ? std::string(_("No calls.")) + (reason.empty() ? "" : "\n" + reason)
-                            : (reason.empty() ? _("Call control is off. Turn it on with 'tether --bt-calls-enable on'.")
-                                              : reason);
+                    const std::string details = bluetooth::hands_free_details(event);
+                    status_ = available_         ? std::string(_("No calls.")) + (reason.empty() ? "" : "\n" + reason)
+                              : !details.empty() ? details
+                              : reason.empty()
+                                  ? _("Call control is off. Turn it on with 'tether --bt-calls-enable on'.")
+                                  : reason;
                     if (visible_)
                         request();
                     return false;

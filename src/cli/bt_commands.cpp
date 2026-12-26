@@ -10,6 +10,7 @@
 #include <string>
 #include <strings.h>
 #include <tether/bluetooth/config.hpp>
+#include <tether/bluetooth/hands_free.hpp>
 #include <tether/i18n.hpp>
 #include <tether/log.hpp>
 #include <tether/version.hpp>
@@ -249,7 +250,8 @@ namespace tether::cli {
             fields.emplace_back(_("Bond"),
                                 cap.value("bond_has_le", false)         ? "BR/EDR + LE"
                                 : cap.value("bond_carries_ancs", false) ? _("BR/EDR, notifications live")
-                                                                        : "BR/EDR only");
+                                : cap.value("bond_le_unknown", false) ? _("paired, LE keys not reported by this BlueZ")
+                                                                      : "BR/EDR only");
         // Mirroring off is otherwise invisible here, and it takes the ANCS
         // solicitation off air, so the iPhone never offers notification access.
         fields.emplace_back(_("Notifications"),
@@ -366,10 +368,11 @@ namespace tether::cli {
         std::vector<Field> fields;
         fields.emplace_back(_("Device present"), yn(resp->value("device_present", false)));
         fields.emplace_back(_("BR/EDR"), yn(resp->value("classic_connected", false)));
-        fields.emplace_back(
-            _("LE"),
-            std::string(yn(resp->value("le_connected", false))) +
-                (resp->value("le_available", false) ? "" : " " + std::string(_("(bearer unavailable)"))));
+        fields.emplace_back(_("LE"),
+                            std::string(yn(resp->value("le_connected", false))) +
+                                (resp->value("le_available", false) || resp->value("le_unreported", false)
+                                     ? ""
+                                     : " " + std::string(_("(bearer unavailable)"))));
 
         std::string map = yn(resp->value("map_open", false));
         if (resp->value("map_error", std::string("none")) != "none")
@@ -385,7 +388,10 @@ namespace tether::cli {
 
         // Null while call control is off, which is the common case.
         const nlohmann::json calls = resp->value("calls", nlohmann::json());
-        std::string call_state = yn(calls.is_object() && calls.value("available", false));
+        const nlohmann::json hands_free = resp->value("hands_free", nlohmann::json::object());
+        std::string call_state = bluetooth::hfp_state_label(hands_free);
+        if (call_state.empty())
+            call_state = yn(calls.is_object() && calls.value("available", false));
         // PipeWire's gateway reports no cellular indicators :(
         if (calls.is_object() && calls.value("available", false) && calls.value("indicators", true)) {
             // Carrier and signal come from the phone over HFP.
@@ -395,6 +401,11 @@ namespace tether::cli {
                           (calls.value("roaming", false) ? std::string(" ") + _("roaming") : std::string{}) + "]";
         }
         fields.emplace_back(_("Calls (HFP)"), call_state);
+        // Three different questions, so a missing interface does not read as a failed connection.
+        if (const std::string link = bluetooth::hands_free_link_label(hands_free); !link.empty())
+            fields.emplace_back(_("Hands-free link"), link);
+        if (const std::string interface = bluetooth::call_interface_label(hands_free); !interface.empty())
+            fields.emplace_back(_("Call interface"), interface);
         const auto battery = resp->find("battery");
         fields.emplace_back(_("Battery"),
                             battery != resp->end() && battery->is_number_integer()
@@ -405,7 +416,9 @@ namespace tether::cli {
         const std::string link = resp->value("link_reason", "");
         const std::string profiles = resp->value("profile_reason", "");
         const std::string notifications = resp->value("ancs_reason", "");
-        const std::string call_reason = calls.is_object() ? calls.value("reason", "") : "";
+        std::string call_reason = calls.is_object() ? calls.value("reason", "") : "";
+        if (call_reason.empty())
+            call_reason = hands_free.value("reason", "");
         if (!link.empty())
             fprintf(stdout, "\n  %s\n", link.c_str());
         if (!profiles.empty())

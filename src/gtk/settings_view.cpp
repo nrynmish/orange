@@ -8,6 +8,7 @@
 
 #include <set>
 #include <string>
+#include <tether/bluetooth/hands_free.hpp>
 #include <tether/i18n.hpp>
 #include <tether/service.hpp>
 #include <vector>
@@ -53,6 +54,9 @@ namespace tether::ui {
 
             GtkWidget* row_calls = nullptr;
             GtkWidget* sw_calls = nullptr;
+            // Whether call control can work here, in words.
+            GtkWidget* lbl_calls = nullptr;
+            std::string hands_free;
             GtkWidget* sw_phone_audio = nullptr;
 
             GtkWidget* sw_lock_away = nullptr;
@@ -341,6 +345,11 @@ namespace tether::ui {
             gtk_widget_show(dialog);
         }
 
+        void sync_calls_label() {
+            set_text(g_settings.lbl_calls, g_settings.hands_free);
+            gtk_widget_set_visible(g_settings.lbl_calls, !g_settings.hands_free.empty());
+        }
+
         void sync_from_status() {
             const nlohmann::json& status = g_settings.bt_status;
             const bool available = status.value("available", false);
@@ -367,6 +376,7 @@ namespace tether::ui {
             set_switch(g_settings.sw_calls,
                        reinterpret_cast<gpointer>(on_calls_toggled),
                        status.value("calls_enabled", false));
+            sync_calls_label();
 
             // The live route wins, so a change made on the iPhone shows here too.
             const std::string route = status.value("phone_audio_route", "unavailable");
@@ -642,6 +652,17 @@ namespace tether::ui {
                                            _("Call control over Bluetooth"),
                                            _("Answer and place calls from the Calls tab."),
                                            g_settings.sw_calls);
+            GtkWidget* calls_row = gtk_list_box_row_new();
+            gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(calls_row), FALSE);
+            gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(calls_row), FALSE);
+            g_settings.lbl_calls = gtk_label_new("");
+            gtk_container_set_border_width(GTK_CONTAINER(calls_row), 6);
+            gtk_label_set_xalign(GTK_LABEL(g_settings.lbl_calls), 0.0);
+            gtk_label_set_line_wrap(GTK_LABEL(g_settings.lbl_calls), TRUE);
+            gtk_label_set_max_width_chars(GTK_LABEL(g_settings.lbl_calls), 56);
+            style(g_settings.lbl_calls, "muted");
+            gtk_container_add(GTK_CONTAINER(calls_row), g_settings.lbl_calls);
+            gtk_container_add(GTK_CONTAINER(experimental), calls_row);
 
             g_settings.sw_phone_audio = new_switch();
             g_signal_connect(g_settings.sw_phone_audio, "notify::active", G_CALLBACK(on_phone_audio_toggled), nullptr);
@@ -668,6 +689,12 @@ namespace tether::ui {
     }
 
     void settings_handle_event(const nlohmann::json& event) {
+        if (event.value("command", std::string()) == "bt_connection_changed") {
+            g_settings.hands_free = bluetooth::hands_free_details(event);
+            if (g_settings.window)
+                sync_calls_label();
+            return;
+        }
         if (event.value("command", std::string()) != "bt_status")
             return;
         g_settings.bt_status = event;

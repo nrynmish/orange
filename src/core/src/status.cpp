@@ -104,7 +104,8 @@ namespace tether {
                                        "peers",
                                        "settings"};
         const auto config = bluetooth::load_config();
-        if (config.calls_enabled && bluetooth::g_bluez && bluetooth::g_bluez->running())
+        if (config.calls_enabled && bluetooth::g_bluez && bluetooth::g_bluez->running() &&
+            (!bluetooth::g_bt_connections || bluetooth::g_bt_connections->call_control_supported()))
             capabilities.push_back("calls");
         if (g_wayland && g_wayland->clipboard_available())
             capabilities.push_back("clipboard");

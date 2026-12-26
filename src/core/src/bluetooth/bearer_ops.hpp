@@ -25,6 +25,7 @@ namespace tether::bluetooth {
         bool device_paired() const override;
         bool classic_connected() const override;
         bool le_bearer_available() const override;
+        bool le_state_unreported() const override;
         bool le_connected() const override;
         uint64_t le_link_drops() const override;
         std::string preferred_bearer() const override;
@@ -32,8 +33,10 @@ namespace tether::bluetooth {
         ConnectResult connect_classic(std::string& err) override;
         bool le_connect_outstanding() const override;
         void set_telephony_probe(std::function<bool()> probe) { telephony_probe_ = std::move(probe); }
+        void set_call_support_probe(std::function<bool()> probe) { call_support_probe_ = std::move(probe); }
 
         bool telephony_present() const override;
+        bool call_control_supported() const override { return !call_support_probe_ || call_support_probe_(); }
         bool retry_hands_free(std::string& err) override;
         bool solicitation_on_air() const override;
 
@@ -66,6 +69,7 @@ namespace tether::bluetooth {
         BluezMonitor& monitor_;
         std::string address_;
         std::function<bool()> telephony_probe_;
+        std::function<bool()> call_support_probe_;
     };
 
 } // namespace tether::bluetooth

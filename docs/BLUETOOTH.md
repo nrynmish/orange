@@ -219,6 +219,13 @@ busctl --system call org.bluez $D org.bluez.Device1 ConnectProfile s $HFP
 `BearerSupervisor` does this once per connection, `HFP_ABSENT_SECONDS` after BR/EDR comes up without a telephony
 object, and only while call control is enabled. It used to drop the BR/EDR bearer instead; see 2026-12-23.
 
+It never does so where nothing offers call control. There the missing telephony object is normal, and the
+retry would disconnect the link the audio server holds. Whether it is offered is asked of each stack by
+itself, not concluded from other interfaces such as `Bearer.LE1`: PipeWire by its name `org.pipewire.Telephony`
+on the session bus, BlueZ by an exported `Telephony1` or else its version (5.87 or later). If BlueZ's version
+cannot be told, an RFCOMM socket held by the audio server without any telephony object counts as "not
+offered".
+
 ### The audio stays on the phone
 
 Control only, by construction. Ringing, caller ID, answering, hanging up and dialling
@@ -983,7 +990,7 @@ checks the daemon does not make.
 | Pairing never starts, and the only log line is a profile connect refused with `Connection refused (111)` | `Device1.Connect()` induces pairing only as a side effect of a profile connect, and this phone refuses that profile from an unbonded device | Nothing. Tether retries the transaction as an explicit `Device1.Pair()` on its own. To go straight there, `tether --bt-pair <addr> --explicit-pair` |
 | The phone shows a pairing code, then "Pairing Unsuccessful" a moment later, and the daemon reports the transaction failed about 90s after `confirm` | `tetherd` has no display, so the confirmation dialog could not be shown, and an unshowable dialog used to count as a refusal | Fixed. The comparison now goes to whichever client started the pairing -- the CLI prompts on the terminal, the GTK app opens its own dialog. On an older build, start `tetherd` from a graphical session so it inherits `DISPLAY` or `WAYLAND_DISPLAY` |
 | Pairing fails a few hundred ms after `confirm`, and `tetherd.log` says `tether-dialog: error while loading shared libraries: libgtk-layer-shell.so.0` | `tether-dialog` is linked against `gtk-layer-shell`, which the package did not depend on, so it died in the dynamic loader with exit 127 -- read as the user refusing | Install `gtk-layer-shell`. Fixed in the package dependencies, and a dialog that cannot run now routes the comparison to the client that started the pairing instead of declining it -- see 2026-08-29 below |
-| MAP reports `busy`, or the transport says `Connection refused (111)` on an already-paired phone | Another computer holds the iPhone's single MAP session | Stop the other client |
+| MAP reports `busy`, or the transport says `Connection refused (111)` on an already-paired phone | Another computer holds the iPhone's single MAP session, or the phone has not let go of this computer's last one -- see 2026-12-26 | Stop the other client. If there is none, turn Bluetooth off and back on on the iPhone. Texts are shown from their notifications meanwhile |
 | Pairing fails with `br-connection-key-missing` | A stale bond on one side, or the adapter is not `Pairable` | Delete the computer's entry on the phone (Forget This Device) and `tether --bt-unpair <addr>` locally, then pair again |
 | The phone shows two entries for this computer | A failed pairing left both a Classic and an LE record | Delete both on the phone before retrying |
 | LE never connects and the log repeats `org.bluez.Error.InProgress` | BlueZ is holding an auto-connect registration that never completed | `sudo systemctl restart bluetooth` -- nothing short of that clears it, see 2026-08-19 below. With `tether-btclass@hci0` enabled the class survives the restart |
@@ -994,6 +1001,7 @@ checks the daemon does not make.
 | Messages stopped after turning notification mirroring off | Fixed. The toggle used to restart supervision, which abandoned the MAP and PBAP sessions at obexd instead of removing them, and the iPhone serves one MAP session at a time | Nothing. Mirroring is switched in place now, and a dropped profile supervisor releases its sessions. On an older build, restart `tetherd` |
 | Notifications stopped and never came back, while messages and contacts kept working | Fixed. The bearer supervisor used to stop retrying LE after six attempts, and only a Classic drop or a daemon restart re-armed it | Nothing. The solicitation is kept on air whenever LE is down, which is what the iPhone answers -- see 2026-08-22 |
 | `tether --bt-status` reports `Bond: BR/EDR only` | The bond was made without cross-transport key derivation, so it has no LE half. ANCS can still run over BR/EDR if the iPhone opens ATT there (2026-11-05), but it did not for #255 or #301 | Forget this computer on the iPhone and pair again -- it can take more than one attempt, the derivation is flaky on identical inputs (2026-08-25). Check `secure-connections` in the same output first: re-pairing cannot help while it is off. `on` does not prove BR/EDR Secure Connections, though: a `LinkKey` `Type` of 4 or 5 in the bond's info file under `/var/lib/bluetooth` means the controller paired without it, and re-pairing on that controller cannot help -- use another with `tether --bt-adapter <hciN>`, see 2026-10-17 |
+| `tether --bt-status` reports `Bond: paired, LE keys not reported by this BlueZ` | BlueZ before the bearer API (5.72) merges both transports into one `Bonded` and one `Connected`, so the LE half cannot be read. It changes to `BR/EDR + LE` once the kernel reports an encrypted LE link to the phone, and goes back to unknown when `tetherd` restarts | Nothing by itself, and it is no reason to pair again. The solicitation stays on air until the phone opens LE or ANCS is live |
 | `tether --bt-status` reports `Bond: BR/EDR, notifications live` | The bond has no visible LE half (no bearer API on 5.72 in #226, or none at all in #303), but ANCS is subscribed and delivering, over BR/EDR ATT in #303 | Nothing. The BR/EDR-only warning is held back while ANCS is live, and comes back while the phone is away |
 | Walked back into range and nothing reconnected for minutes | Fixed. The ANCS advert was gated on the Classic link, and the Classic backoff had no event that ended the absence | Nothing. The advert stays on air whenever LE is down, and an LE link coming up clears the Classic backoff -- see 2026-08-22 |
 | LE and notifications are up, but messages and contacts stay down with `br-connection-unknown` or `Timeout was reached` | The iPhone is ignoring BR/EDR while it holds LE up | Turn Bluetooth off and back on on the iPhone. The status and one desktop popup say so after five minutes -- see 2026-12-18 (#425) |
@@ -1015,6 +1023,7 @@ checks the daemon does not make.
 | The iPhone's audio moves to the computer when Tether connects | The machine advertises itself as a Bluetooth speaker/headset, and iOS routes to it. Not caused by Tether beyond bringing the link up | See "Keeping the phone's audio on the phone" below |
 | With `--bt-phone-audio phone`, the iPhone's audio plays here for a few seconds and then pauses, at each connect | Connecting the phone opens its audio too: Tether's connect asks BlueZ for every service, and BlueZ 5.88 also opens it by itself 2 s after a link comes up without it. Tether can only close it afterwards | Drop `a2dp_sink` from `bluez5.roles`; see "Keeping the phone's audio on the phone" below |
 | After this computer takes the AirPods, the iPhone plays on the computer and needs the AirPods picked in Control Center | `a2dp_sink` makes the computer a speaker for the phone, and iOS falls back to the last one it had | See "Keeping the phone's audio on the phone" below |
+| `Calls (HFP): Not supported on this computer`, with `Hands-free link: Connected (WirePlumber)` | The hands-free link works. Nothing here offers call control over it: that takes PipeWire 1.4 or BlueZ 5.87 | Nothing is wrong with the pairing. See `docs/orange/HFP_UPGRADE.md` for the options on Ubuntu 24.04 |
 | `tether --bt-calls` reports call control off | PipeWire took the profile *and* its telephony D-Bus service is off, the iPhone reconnected on its own and never opened hands-free, or `bluetoothd` is running without `--experimental` | Either give BlueZ the profile by dropping `hfp_hf` from `bluez5.roles`, or set `bluez5.telephony-dbus-service = true` and let Tether drive PipeWire's gateway -- see "Calls". The daemon retries hands-free once per connection for the second cause; confirm with `busctl --system tree org.bluez \| grep telephony` and `busctl --user tree org.pipewire.Telephony` |
 | Calls stay unavailable on BlueZ 5.88, and `journalctl -u bluetooth` shows `Session setup error: 4` | BlueZ 5.88 drops its own hands-free connection when no audio server registers a hands-free codec with it, which is the case with the recommended roles. The iPhone and the pairing are fine | Wait for a BlueZ fix, or stay on 5.87. Do not re-pair. See 2026-12-23 below |
 | AirPods are listed but the battery stays blank, and the row says another program is using the channel | The AAP channel takes one client, and something else has it | Stop the other AirPods program (LibrePods, AC, a status-bar widget that reads battery), or hand it over with `tether --bt-airpods-enable off` |
@@ -1809,8 +1818,8 @@ Three retention modes, `retention` in `bluetooth.json`, also `tether
 
 | Mode | Journal | Contacts | An older tetherd sees |
 |---|---|---|---|
-| `encrypted` (default) | `messages.ndjson.enc` | `contacts.json.enc` | nothing |
-| `plaintext` | `messages.ndjson` | `contacts.json` | files it reads correctly |
+| `encrypted` (default) | `messages.ndjson.enc`, `notifications.ndjson.enc` | `contacts.json.enc` | nothing |
+| `plaintext` | `messages.ndjson`, `notifications.ndjson` | `contacts.json` | files it reads correctly |
 | `none` | — | — | nothing |
 
 The path follows the mode, and that is load-bearing rather than cosmetic. A
@@ -4404,3 +4413,28 @@ list is empty, `available_codecs_update()` fails (`Failed to get supported codec
 
 Tether does not work around this. Registering an endpoint should get past it, but BlueZ then also accepts call audio
 here, with nothing to play it. The fix belongs in BlueZ.
+
+### 2026-12-26 - MAP went silent, then refused, and texts vanished
+
+BlueZ 5.72, iOS 18.1.1. After a `tetherd` restart the first listing was answered and the next was not. From the `obex` journal:
+
+```
+00:18:45  Transfer Error: Timed out waiting for response      the inbox listing, 60 s
+00:19:55  Transfer Error: Timed out waiting for response      SetFolder(inbox) 10 s, then a second listing 60 s
+00:19:56  Transport got disconnected
+00:19:56  connect to <phone>: Connection refused (111)        every 15 s from here on
+```
+
+PBAP and ANCS kept working on the same link, and the phone still pushed MAP event reports to obexd.
+
+**A timeout was read as a phone capability**, as a disconnect once was (2026-08-22). obexd does not abort a request it gave up on, so
+the fallback was sent while the phone still owed an answer. `MapSession` now ends on the first unanswered request:
+nothing more is sent on it, from any thread. The session is removed and the next one waits 15 s, doubling to 120 s
+while it keeps happening. The wait is there because obexd spends up to 10 s asking a silent phone to disconnect
+before it closes the channel, and the old code reopened within a second.
+
+**Texts had no second path.** ANCS never showed a popup for Messages, whether or not MAP was there. `MessageFallback`
+now shows them while MAP is down. One that arrives while MAP looks healthy is held until a listing begun after it succeeds,
+and shown if the session dies first. When MAP returns, the copy already shown is matched by text, sender and date.
+
+Not settled: why the phone stops answering. Both occurrences followed a `tetherd` restart.

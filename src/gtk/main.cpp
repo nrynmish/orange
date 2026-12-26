@@ -41,6 +41,21 @@ namespace {
         GtkWidget* label;
     };
     std::vector<NavEntry> g_nav_entries;
+    // Unread notifications, beside the tab's label. Stays when the sidebar is collapsed.
+    GtkWidget* g_notifications_badge = nullptr;
+
+    void show_unread_notifications(size_t unread) {
+        if (!g_notifications_badge)
+            return;
+        const std::string text = unread > 99 ? "99+" : std::to_string(unread);
+        gtk_label_set_text(GTK_LABEL(g_notifications_badge), text.c_str());
+        const int count = static_cast<int>(unread);
+        const std::string spoken =
+            tether::tr_format(P_("{} unread notification", "{} unread notifications", count), count);
+        gtk_widget_set_tooltip_text(g_notifications_badge, spoken.c_str());
+        set_accessible_name(g_notifications_badge, spoken);
+        gtk_widget_set_visible(g_notifications_badge, unread > 0);
+    }
 
     // Collapsed shows icons only; labels move into tooltips.
     void apply_sidebar_collapsed(bool collapsed) {
@@ -240,6 +255,11 @@ namespace {
             {"search",
              "<Control>f",
              [] {
+                 // The page on screen, where it has something to search.
+                 if (g_stack && g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(g_stack)), "notifications") == 0) {
+                     notifications_view_focus_search();
+                     return;
+                 }
                  show_view("messages");
                  messages_view_focus_search();
              }},
@@ -420,6 +440,14 @@ namespace {
                              }),
                              button);
             gtk_box_pack_start(GTK_BOX(sidebar), button, FALSE, FALSE, 0);
+            if (g_strcmp0(item.name, "notifications") == 0) {
+                g_notifications_badge = gtk_label_new(nullptr);
+                gtk_style_context_add_class(gtk_widget_get_style_context(g_notifications_badge), "tether-badge");
+                gtk_widget_set_valign(g_notifications_badge, GTK_ALIGN_CENTER);
+                gtk_widget_set_no_show_all(g_notifications_badge, TRUE);
+                gtk_box_pack_end(GTK_BOX(content), g_notifications_badge, FALSE, FALSE, 0);
+                notifications_view_on_unread(show_unread_notifications);
+            }
             if (g_strcmp0(item.name, "calls") == 0) {
                 g_calls_nav = button;
                 gtk_widget_set_no_show_all(button, TRUE);

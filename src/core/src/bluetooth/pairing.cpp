@@ -534,6 +534,7 @@ namespace tether::bluetooth {
             {"message", result.message},
             {"address", result.device_address},
             {"dual_bond", result.dual_bond},
+            {"le_bond_unknown", result.le_bond_unknown},
             {"auth_strategy_used", to_string(result.auth_strategy_used)},
         };
     }
@@ -597,7 +598,7 @@ namespace tether::bluetooth {
             notify(progress, "already_paired", display_name);
             result.success = true;
             result.status = "already_paired";
-            result.dual_bond = device.has_le_bearer && device.le_bonded;
+            result.dual_bond = device.le_bond() == LeBond::Bonded;
             result.message = display_name + " is already paired.";
         } else {
             auto cap = monitor.capability();
@@ -791,8 +792,10 @@ namespace tether::bluetooth {
         std::this_thread::sleep_for(std::chrono::seconds(CLASSIC_SETTLE_SECONDS));
 
         Device settled;
-        if (lookup(monitor, result.device_address, settled))
-            result.dual_bond = settled.has_le_bearer && settled.le_bonded;
+        if (lookup(monitor, result.device_address, settled)) {
+            result.dual_bond = settled.le_bond() == LeBond::Bonded;
+            result.le_bond_unknown = settled.le_bond() == LeBond::Unknown;
+        }
 
         // Hand the preference back to LE now that Classic has settled. Leaving the
         // bond pinned to BR/EDR keeps the LE half down indefinitely
@@ -813,7 +816,10 @@ namespace tether::bluetooth {
             notify(progress, "warning", advert_err + " Notification permissions may not appear.");
         }
 
-        if (!result.dual_bond) {
+        if (result.le_bond_unknown) {
+            result.message += " This version of BlueZ does not report whether the bond covers LE, so notification "
+                              "mirroring is unconfirmed until the first notification arrives.";
+        } else if (!result.dual_bond) {
             result.message += " The bond covers BR/EDR only, so messages and contacts will work but notification "
                               "mirroring will not.";
             // nothing solicited ANCS, so the phone was never asked

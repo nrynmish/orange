@@ -2,8 +2,8 @@
 
 #include <ctime>
 #include <message_format.hpp>
+#include <notification_inbox.hpp>
 #include <set>
-#include <tether/bluetooth/ancs/protocol.hpp>
 #include <tether/i18n.hpp>
 #include <ui_text.hpp>
 
@@ -13,10 +13,13 @@ namespace tether::tui {
 
         class NotificationsPage : public Page {
         public:
-            std::string title() const override { return _("Notifications"); }
+            std::string title() const override {
+                const size_t unread = inbox_.unread();
+                return unread ? std::string(_("Notifications")) + " (" + std::to_string(unread) + ")"
+                              : std::string(_("Notifications"));
+            }
 
             void set_visible(bool visible) override {
-                visible_ = visible;
                 if (visible)
                     request();
             }
@@ -24,14 +27,14 @@ namespace tether::tui {
             std::vector<Row> list() override {
                 std::vector<Row> rows;
                 const int64_t now = std::time(nullptr);
-                for (const auto& n : notifications_) {
-                    const std::string app_name = n.value("app_name", n.value("app_id", ""));
+                for (const auto* n : inbox_.select({.unread_only = unread_only_, .keep = selected_})) {
                     Row row;
-                    row.text = app_name + "\n  " + primary(n);
-                    row.meta = ui::format_thread_time(n.value("timestamp", static_cast<int64_t>(0)), now);
-                    row.id = std::to_string(n.value("uid", static_cast<uint32_t>(0)));
+                    row.text = (n->read ? "" : "● ") + n->app() + "\n  " + n->primary();
+                    row.meta = ui::format_thread_time(n->timestamp, now);
+                    row.bold = !n->read;
+                    row.id = n->id;
                     row.selectable = true;
-                    row.search = ui::fold(app_name + " " + primary(n));
+                    row.search = ui::fold(n->app() + " " + n->primary() + " " + n->secondary());
                     rows.push_back(row);
                 }
                 return rows;
@@ -39,35 +42,57 @@ namespace tether::tui {
 
             void cursor_moved(const std::string& id) override { selected_ = id; }
 
+            // Moving past a notification does not read it, Enter does.
+            void open(const std::string& id) override {
+                if (const ui::InboxItem* n = inbox_.find(id); n && !n->read)
+                    app::send({{"command", "bt_notification_mark_read"}, {"ids", {id}}});
+            }
+
             std::vector<Row> detail() override {
                 std::vector<Row> rows;
-                const json* n = find(selected_);
+                const ui::InboxItem* n = inbox_.find(selected_);
                 if (!n) {
-                    rows.push_back(text_row(status_, Tone::Muted));
+                    rows.push_back(text_row(inbox_.items().empty() ? status_ : "", Tone::Muted));
                     return rows;
                 }
-                const int64_t now = std::time(nullptr);
-                Row header = heading(n->value("app_name", n->value("app_id", "")));
-                header.meta = ui::format_thread_time(n->value("timestamp", static_cast<int64_t>(0)), now);
+                Row header = heading(n->app());
+                header.meta = ui::format_thread_time(n->timestamp, std::time(nullptr));
                 rows.push_back(header);
                 rows.push_back(blank_row());
-                Row main = text_row(primary(*n));
+                Row main = text_row(n->primary());
                 main.bold = true;
                 main.yank = main.text;
                 rows.push_back(main);
-                if (const std::string more = secondary(*n); !more.empty())
+                if (const std::string more = n->secondary(); !more.empty())
                     rows.push_back(text_row(more));
-                const bool dismissable = n->value("negative_action", false);
-                const std::string app_id = n->value("app_id", "");
-                const bool mutable_app = !app_id.empty() && app_id != bluetooth::ancs::APP_ID_MESSAGES;
-                if (dismissable || mutable_app)
+                if (!n->code.empty()) {
+                    Row code = text_row(tr_format(_("Code: {}"), n->code));
+                    code.bold = true;
+                    code.yank = n->code;
                     rows.push_back(blank_row());
-                if (dismissable) {
-                    const uint32_t uid = n->value("uid", static_cast<uint32_t>(0));
-                    rows.push_back(action_row(_("Dismiss on the iPhone"), [this, uid] { dismiss(uid); }));
+                    rows.push_back(code);
                 }
-                if (mutable_app) {
-                    const std::string app_name = n->value("app_name", app_id);
+                rows.push_back(blank_row());
+
+                const std::string id = n->id;
+                if (!n->open_with.empty())
+                    rows.push_back(action_row(tr_format(_("Open {}"), n->open_with),
+                                              [id] { app::send({{"command", "bt_notification_open"}, {"id", id}}); }));
+                if (n->dismissing)
+                    rows.push_back(text_row(_("Waiting for the iPhone…"), Tone::Muted));
+                else if (n->can_dismiss)
+                    rows.push_back(action_row(_("Dismiss on the iPhone"), [id] { dismiss(id); }));
+                else if (n->on_phone == false && !n->sms_code)
+                    rows.push_back(text_row(_("No longer on the iPhone"), Tone::Muted));
+                rows.push_back(action_row(_("Remove from this computer"),
+                                          [id] { app::send({{"command", "bt_notification_remove"}, {"ids", {id}}}); }));
+                rows.push_back(action_row(n->read ? _("Mark as unread") : _("Mark as read"), [id, read = n->read] {
+                    app::send({{"command", "bt_notification_mark_read"}, {"ids", {id}}, {"read", !read}});
+                }));
+
+                // Texts are muted with Messages, not from here.
+                if (const std::string app_id = n->app_id; !app_id.empty() && !n->sms_code) {
+                    const std::string app_name = n->app();
                     const bool muted = muted_.contains(app_id);
                     const std::string label =
                         muted ? tr_format(_("Unmute {}"), app_name) : tr_format(_("Mute {} popups"), app_name);
@@ -80,13 +105,28 @@ namespace tether::tui {
                             tr_format(muted ? _("Popups from {} unmuted.") : _("Popups from {} muted."), app_name));
                     }));
                 }
+                rows.push_back(blank_row());
+                rows.push_back(action_row(unread_only_ ? _("Show all notifications") : _("Show only unread"),
+                                          [this] { unread_only_ = !unread_only_; }));
+                rows.push_back(action_row(
+                    _("Mark all read"), [] { app::send({{"command", "bt_notification_mark_read"}, {"all", true}}); }));
+                rows.push_back(action_row(_("Clear all"), [] {
+                    app::confirm(std::string(_("Clear all notifications?")) + "\n" +
+                                     _("They are deleted from this computer. The iPhone keeps its copies."),
+                                 [] { app::send({{"command", "bt_notification_clear"}}); });
+                }));
                 return rows;
             }
 
             bool action(const std::string& action) override {
                 if (action == "delete") {
-                    if (const json* n = find(selected_); n && n->value("negative_action", false))
-                        dismiss(n->value("uid", static_cast<uint32_t>(0)));
+                    if (const ui::InboxItem* n = inbox_.find(selected_)) {
+                        if (n->can_dismiss)
+                            dismiss(n->id);
+                        else
+                            app::status(ui::dismissal_problem(
+                                {{"reason", n->on_phone == false ? "not_on_phone" : "unsupported"}}));
+                    }
                     return true;
                 }
                 if (action == "refresh") {
@@ -104,10 +144,19 @@ namespace tether::tui {
                         muted_.insert(app.value("app_id", ""));
                     return false;
                 }
-                if (command == "bt_notifications") {
-                    notifications_ = event.contains("notifications") && event["notifications"].is_array()
-                                         ? event["notifications"]
-                                         : json::array();
+                const auto update = inbox_.handle(event);
+                if (update == ui::NotificationInbox::Update::Reload)
+                    request();
+                if (update != ui::NotificationInbox::Update::Ignored)
+                    return true;
+                if (command == "bt_notification_dismissal" || command == "bt_notification_dismiss_result" ||
+                    command == "bt_notification_open_result") {
+                    const std::string problem = command == "bt_notification_dismissal" ? ui::dismissal_problem(event)
+                                                : command == "bt_notification_dismiss_result"
+                                                    ? ui::dismiss_result_text(event)
+                                                    : ui::open_problem(event);
+                    if (!problem.empty())
+                        app::status(problem);
                     return true;
                 }
                 if (command == "bt_notification_action_result") {
@@ -115,11 +164,10 @@ namespace tether::tui {
                         app::status(_("The iPhone would not take the dismissal."));
                     return true;
                 }
-                if (command == "bt_notification" || command == "bt_notification_removed") {
-                    if (visible_)
-                        request();
+                // The history reports these itself.
+                if (command == "bt_notifications" || command == "bt_notification" ||
+                    command == "bt_notification_removed")
                     return true;
-                }
                 if (command == "bt_connection_changed") {
                     const bool ready = event.value("ancs_ready", false);
                     // The daemon's reason names the next step, so it is shown verbatim.
@@ -132,40 +180,17 @@ namespace tether::tui {
             }
 
         private:
-            void request() { app::send({{"command", "bt_list_notifications"}}); }
+            static void request() { app::send({{"command", "bt_notification_history"}}); }
 
-            void dismiss(uint32_t uid) {
-                app::send({{"command", "bt_notification_action"}, {"uid", uid}, {"action", "negative"}});
+            static void dismiss(const std::string& id) {
+                app::send({{"command", "bt_notification_dismiss"}, {"ids", {id}}});
             }
 
-            const json* find(const std::string& id) const {
-                for (const auto& n : notifications_)
-                    if (std::to_string(n.value("uid", static_cast<uint32_t>(0))) == id)
-                        return &n;
-                return nullptr;
-            }
-
-            // With content mirroring off only the app is known, so the row says so.
-            static std::string primary(const json& n) {
-                const std::string title = n.value("title", "");
-                const std::string body = n.value("body", "");
-                return !title.empty() ? title : (!body.empty() ? body : _("New notification"));
-            }
-
-            // Whatever is left after the primary line claimed one of them.
-            static std::string secondary(const json& n) {
-                std::string out = n.value("subtitle", "");
-                const std::string body = n.value("body", "");
-                if (!body.empty() && body != primary(n))
-                    out += (out.empty() ? "" : "\n") + body;
-                return out;
-            }
-
-            json notifications_ = json::array();
+            ui::NotificationInbox inbox_;
             std::set<std::string> muted_;
             std::string selected_;
             std::string status_ = _("Waiting for the iPhone.");
-            bool visible_ = false;
+            bool unread_only_ = false;
         };
 
     } // namespace

@@ -28,7 +28,7 @@ namespace tether::bluetooth {
         constexpr size_t TIMELINE_CAPACITY = 200;
 
         // BlueZ has no version on D-Bus, installed version has to come from the tooling.
-        std::string bluez_version() {
+        std::string read_bluez_version() {
             static const std::string cached = [] {
                 gchar* out = nullptr;
                 gint status = 0;
@@ -111,6 +111,8 @@ namespace tether::bluetooth {
         bool g_timeline_started = false;
 
     } // namespace
+
+    std::string installed_bluez_version() { return read_bluez_version(); }
 
     bool is_content_key(const std::string& key) {
         return key == "body" || key == "sender" || key == "subject" || key == "name" || key == "title" ||
@@ -256,7 +258,7 @@ namespace tether::bluetooth {
         nlohmann::json report;
         report["command"] = "bt_diagnostics";
         report["version"] = TETHER_VERSION;
-        report["bluez_version"] = bluez_version();
+        report["bluez_version"] = installed_bluez_version();
         report["kernel"] = kernel_release();
         // The address itself is never reported; whether one is selected is what
         // matters for reading the rest.

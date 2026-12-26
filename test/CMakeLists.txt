@@ -6,6 +6,7 @@ add_executable(tether_test
     test_audio.cpp
     test_bluetooth_objects.cpp
     test_bluetooth_monitor.cpp
+    test_bluetooth_kernel_links.cpp
     test_bluetooth_pairing.cpp
     test_bluetooth_supervisor.cpp
     test_bmessage.cpp
@@ -16,10 +17,15 @@ add_executable(tether_test
     test_groups.cpp
     test_bt_diagnostics.cpp
     test_telephony.cpp
+    test_hands_free.cpp
+    test_notification_history.cpp
+    test_notification_inbox.cpp
     test_vcard.cpp
     test_journal.cpp
     test_removed_threads.cpp
     test_catch_up.cpp
+    test_message_fallback.cpp
+    test_map_session.cpp
     test_crypto.cpp
     test_secret_store.cpp
     secret_test_env.cpp
@@ -34,6 +40,7 @@ add_executable(tether_test
     test_log.cpp
     test_net.cpp
     test_otp.cpp
+    test_otp_classifier.cpp
     test_app_icons.cpp
     test_paths.cpp
     test_session_bus_watcher.cpp
@@ -46,6 +53,7 @@ add_executable(tether_test
     test_cli_options.cpp
     ../src/gtk/autostart.cpp
     ../src/ui_common/message_format.cpp
+    ../src/ui_common/notification_inbox.cpp
     ../src/ui_common/ui_text.cpp
     ../src/tui/util.cpp
     ../src/cli/bt_commands.cpp
@@ -73,6 +81,30 @@ target_compile_definitions(tether_test PRIVATE
 
 include(GoogleTest)
 gtest_discover_tests(tether_test)
+
+# The daemon's popups against a stand-in notification server. Its own process, because libnotify and GIO
+# read the bus address and data directories once.
+pkg_check_modules(LIBNOTIFY REQUIRED IMPORTED_TARGET libnotify)
+pkg_check_modules(GIO_UNIX REQUIRED IMPORTED_TARGET gio-unix-2.0)
+pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
+add_executable(tether_popup_test
+    test_popup_actions.cpp
+    test_telephony_bus.cpp
+    ../src/daemon/app_launcher.cpp
+    ../src/daemon/message_popups.cpp
+    ../src/daemon/notification.cpp
+)
+target_link_libraries(tether_popup_test PRIVATE
+    tether
+    PkgConfig::LIBNOTIFY PkgConfig::GIO_UNIX PkgConfig::GDK_PIXBUF
+    GTest::gtest
+)
+gtest_discover_tests(tether_popup_test)
+
+# The real supervisor thread against a stand-in BlueZ and obexd. It waits out the real reconnect delay.
+add_executable(tether_map_test test_map_recovery.cpp)
+target_link_libraries(tether_map_test PRIVATE tether GTest::gtest)
+gtest_discover_tests(tether_map_test PROPERTIES TIMEOUT 90)
 
 # These exercise the actual daemon/CLI in isolated homes, on the daemon's fixed port.
 add_executable(tether_container_store_fixture fixtures/container_store.cpp)

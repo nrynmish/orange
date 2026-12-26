@@ -204,6 +204,7 @@ namespace tether::tui {
             app::send({{"command", "bt_airpods"}});
             // primes the unread count
             app::send({{"command", "bt_list_threads"}});
+            app::send({{"command", "bt_notification_history"}});
             app::status(_("Daemon Online"));
             devices_trigger_discovery();
             tab().page->set_visible(true);

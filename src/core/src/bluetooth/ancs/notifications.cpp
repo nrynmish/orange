@@ -2,6 +2,7 @@
 #include "tether/service.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <map>
 
@@ -64,8 +65,9 @@ namespace tether::bluetooth::ancs {
     }
 
     void NotificationRegistry::begin_session() {
+        static std::atomic<uint64_t> last_session{0};
         seen_.clear();
-        ++session_;
+        session_ = ++last_session;
     }
 
     void NotificationRegistry::clear() {

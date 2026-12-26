@@ -1,5 +1,6 @@
 #include "tether/bluetooth/monitor.hpp"
 #include "dbus_util.hpp"
+#include "tether/bluetooth/kernel_links.hpp"
 #include "tether/log.hpp"
 
 #include <algorithm>
@@ -31,6 +32,10 @@ namespace tether::bluetooth {
         // above all). Coalesce bursts into one refresh instead of re-reading the
         // whole object tree per signal.
         constexpr guint REFRESH_DEBOUNCE_MS = 250;
+
+        // Without the bearer API, BlueZ signals nothing when LE joins or leaves a live
+        // BR/EDR link, so the kernel is asked instead.
+        constexpr guint KERNEL_LINK_POLL_SECONDS = 3;
     } // namespace
 
     struct MonitorState {
@@ -42,6 +47,9 @@ namespace tether::bluetooth {
 
         int efd = -1;
         guint pending_refresh = 0;
+        // Watcher thread only.
+        GSource* link_poll = nullptr;
+        KernelLinks kernel_links;
         std::vector<guint> subscriptions;
 
         mutable std::mutex mutex;
@@ -63,6 +71,20 @@ namespace tether::bluetooth {
     };
 
     namespace {
+
+        gboolean on_link_poll(gpointer user_data) {
+            auto* impl = static_cast<MonitorState*>(user_data);
+            std::vector<Adapter> adapters;
+            {
+                std::lock_guard<std::mutex> lock(impl->mutex);
+                if (!needs_kernel_links(impl->objects))
+                    return G_SOURCE_CONTINUE;
+                adapters = impl->objects.adapters;
+            }
+            if (read_kernel_links(adapters) != impl->kernel_links)
+                impl->refresh();
+            return G_SOURCE_CONTINUE;
+        }
 
         gboolean on_refresh_timeout(gpointer user_data) {
             auto* impl = static_cast<MonitorState*>(user_data);
@@ -349,10 +371,14 @@ namespace tether::bluetooth {
 
         BluezObjects parsed = parse_managed_objects(reply);
         g_variant_unref(reply);
+        const bool ask_kernel = needs_kernel_links(parsed);
+        kernel_links = ask_kernel ? read_kernel_links(parsed.adapters) : KernelLinks{};
         std::string preferred;
         {
             std::lock_guard<std::mutex> lock(mutex);
             preferred = preferred_adapter_id;
+            if (ask_kernel)
+                apply_kernel_links(parsed, kernel_links, objects);
         }
         Capability resolved = resolve_capability(parsed, std::nullopt, preferred);
         resolved =
@@ -406,8 +432,16 @@ namespace tether::bluetooth {
 
         refresh();
 
+        link_poll = g_timeout_source_new_seconds(KERNEL_LINK_POLL_SECONDS);
+        g_source_set_callback(link_poll, on_link_poll, this, nullptr);
+        g_source_attach(link_poll, context);
+
         g_main_loop_run(loop);
         running = false;
+
+        g_source_destroy(link_poll);
+        g_source_unref(link_poll);
+        link_poll = nullptr;
 
         for (guint id : subscriptions)
             g_dbus_connection_signal_unsubscribe(conn, id);
@@ -457,6 +491,8 @@ namespace tether::bluetooth {
             return false;
         }
         impl_->objects = parse_managed_objects(probe);
+        if (needs_kernel_links(impl_->objects))
+            apply_kernel_links(impl_->objects, read_kernel_links(impl_->objects.adapters), {});
         // Secure Connections stays unknown until the watcher thread's first
         // refresh: probing it here would fork btmgmt on the startup path.
         impl_->cap = resolve_capability(impl_->objects, std::nullopt, {}, l2cap_ertm_disabled());

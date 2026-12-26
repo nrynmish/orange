@@ -266,6 +266,7 @@ namespace tether::bluetooth {
             g_variant_unref(props);
 
             if (GVariant* le = g_variant_lookup_value(ifaces, IFACE_BEARER_LE, G_VARIANT_TYPE("a{sv}"))) {
+                d.bearer_reported = true;
                 // without --experimental bluetoothd still registers the interface name, but empty.
                 d.has_le_bearer = g_variant_n_children(le) > 0;
                 d.le_paired = get_bool(le, "Paired");
@@ -275,6 +276,7 @@ namespace tether::bluetooth {
             }
 
             if (GVariant* br = g_variant_lookup_value(ifaces, IFACE_BEARER_BREDR, G_VARIANT_TYPE("a{sv}"))) {
+                d.bearer_reported = true;
                 d.has_classic_bearer = true;
                 if (GVariant* connected = g_variant_lookup_value(br, "Connected", G_VARIANT_TYPE_BOOLEAN)) {
                     d.classic_state_known = true;
@@ -373,6 +375,17 @@ namespace tether::bluetooth {
             return "compatibility";
         default:
             return "blocked";
+        }
+    }
+
+    const char* to_string(LeBond bond) {
+        switch (bond) {
+        case LeBond::Bonded:
+            return "bonded";
+        case LeBond::None:
+            return "none";
+        default:
+            return "unknown";
         }
     }
 
@@ -594,13 +607,18 @@ namespace tether::bluetooth {
             if ((d.bonded || d.paired) && d.looks_like_iphone()) {
                 cap.bonded_device_present = true;
                 // The interface being populated says the API is live, not that the
-                // bond has an LE half. Only Bearer.LE1.Bonded says that.
-                if (d.has_le_bearer && d.le_bonded)
+                // bond has an LE half. Bearer.LE1.Bonded says that, or an
+                // encrypted LE link where BlueZ has no bearer API.
+                if (d.le_bond() == LeBond::Bonded)
                     cap.bond_has_le = true;
+                else if (d.le_bond() == LeBond::Unknown)
+                    cap.bond_le_unknown = true;
                 if (d.ancs_notifying)
                     cap.bond_carries_ancs = true;
             }
         }
+        if (cap.bond_has_le)
+            cap.bond_le_unknown = false;
         if (cap.bearer_api != BearerApi::Confirmed)
             cap.bearer_api = objects.experimental_api ? BearerApi::Unknown : BearerApi::Absent;
 
@@ -654,7 +672,13 @@ namespace tether::bluetooth {
         if (known_without_sc && !cap.bonded_device_present)
             cap.reasons.push_back(known_without_sc_reason);
 
-        if (cap.bonded_device_present && !cap.bond_has_le && !cap.bond_carries_ancs) {
+        if (cap.bond_le_unknown && !cap.bond_carries_ancs) {
+            cap.reasons.emplace_back(_("This version of BlueZ does not report whether a bond has LE keys, so that is "
+                                       "unknown until the iPhone opens an encrypted LE link. This alone is no reason "
+                                       "to pair again."));
+            if (known_without_sc)
+                cap.reasons.push_back(known_without_sc_reason);
+        } else if (cap.bonded_device_present && !cap.bond_has_le && !cap.bond_carries_ancs) {
             std::string reason = _("A device is bonded, but the bond covers BR/EDR only -- no LE keys were derived, "
                                    "so notification mirroring cannot work on it.");
 
@@ -744,7 +768,8 @@ namespace tether::bluetooth {
             {"classic_connected", d.classic_link_up()},
             {"le_bearer", d.has_le_bearer},
             {"le_bonded", d.le_bonded},
-            {"le_connected", d.le_connected},
+            {"le_bond", to_string(d.le_bond())},
+            {"le_connected", d.le_connected || d.le_link_observed.value_or(false)},
             {"preferred_bearer", d.preferred_bearer},
             {"map", d.supports_map()},
             {"pbap", d.supports_pbap()},
@@ -780,6 +805,7 @@ namespace tether::bluetooth {
             {"class_ok", c.class_ok},
             {"bonded_device_present", c.bonded_device_present},
             {"bond_has_le", c.bond_has_le},
+            {"bond_le_unknown", c.bond_le_unknown},
             {"bond_carries_ancs", c.bond_carries_ancs},
             {"secure_connections",
              c.secure_connections_known ? nlohmann::json(c.secure_connections) : nlohmann::json(nullptr)},

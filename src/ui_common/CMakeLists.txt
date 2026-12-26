@@ -1,5 +1,6 @@
 add_library(tether_ui_common STATIC
     message_format.cpp
+    notification_inbox.cpp
     ui_text.cpp
 )
 

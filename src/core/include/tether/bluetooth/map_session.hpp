@@ -36,15 +36,29 @@ namespace tether::bluetooth {
     // recognize a message we already have.
     std::string map_handle_from_path(const std::string& object_path);
 
+    // How long each MAP operation may go unanswered.
+    struct MapTimeouts {
+        // obexd gives up on an unanswered transfer after 60 seconds. Outlasting it means the error is obexd's
+        // own, with nothing left pending on the session.
+        int call_ms = 65000;
+        int push_call_ms = 15000;
+        int push_seconds = 30;
+        int get_seconds = 15;
+    };
+
     struct MapSessionState;
 
     // Drives org.bluez.obex.MessageAccess1 for one open OBEX session.
+    //
+    // OBEX answers one request at a time, so operations run one at a time whichever thread they come from. A
+    // request the phone never answers ends the session: a late answer would be taken for the next request's,
+    // so every later operation fails at once without sending anything.
     class MapSession {
     public:
         // Called for each new or updated message.
         using MessageFn = std::function<void(const Message&)>;
 
-        MapSession(GDBusConnection* session_bus, std::string session_path);
+        MapSession(GDBusConnection* session_bus, std::string session_path, MapTimeouts timeouts = {});
         ~MapSession();
 
         MapSession(const MapSession&) = delete;
@@ -71,8 +85,34 @@ namespace tether::bluetooth {
 
         const std::string& path() const;
 
+        // Whether the phone left a request unanswered.
+        bool timed_out() const;
+        // Refuses every later operation, for a session whose owner is dropping it.
+        void close();
+        bool usable() const;
+
     private:
+        // False with err set once the session has ended.
+        bool begin(std::string& err) const;
+        // Moves the message out of a failed call, noting whether it went unanswered. Always false.
+        bool fail(GError*& error, std::string& err);
+
         std::unique_ptr<MapSessionState> state_;
+    };
+
+    // The session object is gone, or its transport died under it.
+    bool map_session_gone(const std::string& err);
+
+    // Lists the inbox and the sent folder, remembering which of them this session's phone will serve.
+    class MapFolders {
+    public:
+        // False with err set when the inbox could not be listed. The sent folder failing is not an error.
+        bool list(MapSession& session, int max, std::vector<MapListing>& out, std::string& err);
+
+    private:
+        // Whether the phone answers a listing for a child of the message root.
+        bool subfolders_ = true;
+        bool sent_ = true;
     };
 
 } // namespace tether::bluetooth

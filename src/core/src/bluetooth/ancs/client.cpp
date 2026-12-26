@@ -60,6 +60,10 @@ namespace tether::bluetooth::ancs {
         // the next tick. Set before the first tick, never changed after.
         std::function<void()> on_inbox;
 
+        // Set before the first tick, never changed after.
+        AncsClient::RemovedFn on_removed;
+        AncsClient::AppNameFn on_app_name;
+
         // The registry is written by tick() and read by whichever thread answers
         // a "list notifications" command.
         mutable std::mutex registry_mutex;
@@ -444,9 +448,11 @@ namespace tether::bluetooth::ancs {
         if (first_replay.contains(event, ReplayBurst::Clock::now()))
             event.flags |= FlagPreExisting;
         Decision decision;
+        uint64_t session = 0;
         {
             std::lock_guard<std::mutex> lock(registry_mutex);
             decision = registry.classify(event);
+            session = registry.session();
             if (decision == Decision::Ignore)
                 registry.remember(event);
             else if (decision == Decision::Withdraw)
@@ -462,6 +468,8 @@ namespace tether::bluetooth::ancs {
             held_popups.drop(event.uid);
             if (on_withdraw)
                 on_withdraw(event.uid);
+            if (on_removed)
+                on_removed(event.uid, session);
             return;
         case Decision::Fetch:
             break;
@@ -522,6 +530,8 @@ namespace tether::bluetooth::ancs {
                     std::lock_guard<std::mutex> lock(registry_mutex);
                     registry.rename_app(response.app_id, name);
                 }
+                if (!name.empty() && on_app_name)
+                    on_app_name(response.app_id, name);
                 held_popups.rename_app(response.app_id, shown);
                 release_held(now);
             }
@@ -560,11 +570,13 @@ namespace tether::bluetooth::ancs {
         const int64_t delivered =
             parse_map_timestamp(response.attribute(static_cast<uint8_t>(NotificationAttributeId::Date)));
         notification.received = delivered ? delivered : now;
+        notification.dated = delivered != 0;
 
         bool replayed = false;
         {
             std::lock_guard<std::mutex> lock(registry_mutex);
             replayed = registry.store(notification);
+            notification.session = registry.session();
         }
         if (replayed)
             notification.pre_existing = true;
@@ -728,6 +740,33 @@ namespace tether::bluetooth::ancs {
         if (state_->on_inbox)
             state_->on_inbox();
         return true;
+    }
+
+    DismissRequest AncsClient::dismiss(uint32_t uid, uint64_t session) {
+        {
+            std::lock_guard<std::mutex> lock(state_->registry_mutex);
+            const Notification* stored = state_->registry.find(uid);
+            if (session != state_->registry.session() || !state_->registry.announced(uid))
+                return DismissRequest::Stale;
+            if (stored && stored->session == session && !clears_on_dismiss(*stored))
+                return DismissRequest::Unsupported;
+        }
+        if (!state_->ready)
+            return DismissRequest::NotConnected;
+        {
+            std::lock_guard<std::mutex> lock(state_->inbox);
+            if (state_->pending_actions.size() >= MAX_QUEUED_REQUESTS / 2)
+                return DismissRequest::Busy;
+            state_->pending_actions.push_back(build_action_request(uid, ActionId::Negative));
+        }
+        if (state_->on_inbox)
+            state_->on_inbox();
+        return DismissRequest::Queued;
+    }
+
+    void AncsClient::set_history_handlers(RemovedFn on_removed, AppNameFn on_app_name) {
+        state_->on_removed = std::move(on_removed);
+        state_->on_app_name = std::move(on_app_name);
     }
 
     void AncsClient::set_inbox_wake(std::function<void()> wake) { state_->on_inbox = std::move(wake); }

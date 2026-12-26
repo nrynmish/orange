@@ -51,13 +51,19 @@ namespace tether::bluetooth {
         // halves of a conversation can be pulled without walking between them.
         constexpr const char* MAP_MSG_ROOT = "telecom/msg";
         constexpr const char* MAP_OUTBOX = "telecom/msg/outbox";
-        constexpr const char* MAP_FOLDER_INBOX = "inbox";
-        constexpr const char* MAP_FOLDER_SENT = "sent";
 
-        // The open MAP session, kept alive for as long as the caller, or null.
+        // The open MAP session, kept alive for as long as the caller, or null when there is none to use.
         std::shared_ptr<MapSession> current_map_session() {
             std::lock_guard<std::mutex> lock(g_map_mutex);
-            return g_map_session;
+            return g_map_session && g_map_session->usable() ? g_map_session : nullptr;
+        }
+
+        void end_map_session() {
+            std::lock_guard<std::mutex> lock(g_map_mutex);
+            // Another thread may hold it, waiting its turn.
+            if (g_map_session)
+                g_map_session->close();
+            g_map_session.reset();
         }
 
         bool roster_contradicted(const std::string& thread_key, const std::string& sender_key) {
@@ -304,12 +310,7 @@ namespace tether::bluetooth {
         // notices. Consecutive listing failures are the cheapest liveness signal.
         constexpr int MAP_FAILURES_BEFORE_REOPEN = 3;
 
-        // The OBEX session object is gone, or its transport died under it.
-        bool map_session_dead(const std::string& err) {
-            return err.find("UnknownObject") != std::string::npos ||
-                   err.find("Transport got disconnected") != std::string::npos ||
-                   err.find("Transport is not connected") != std::string::npos;
-        }
+        int64_t wall_clock() { return static_cast<int64_t>(std::time(nullptr)); }
 
         constexpr int MESSAGE_LIST_MAX = 200;
         // Bodies are fetched one OBEX Get at a time on the connection thread,
@@ -317,6 +318,9 @@ namespace tether::bluetooth {
         // first listing of a full mailbox from stalling all of it
         constexpr size_t MESSAGE_BODY_FETCH_MAX = 20;
         constexpr int SUPERVISOR_TICK_SECONDS = 1;
+
+        // How often to look for the program holding the hands-free link.
+        constexpr int HANDS_FREE_LINK_SECONDS = 5;
 
         // A listed message the store does not hold yet.
         struct UnseenMessage {
@@ -376,6 +380,7 @@ namespace tether::bluetooth {
         ConnectionManager::StatusFn on_change;
         ConnectionManager::MessageFn on_message;
         ConnectionManager::BackfillFn on_backfill;
+        ConnectionManager::MapFn on_map;
 
         std::unique_ptr<BluezBearerOps> bearer_ops;
         std::unique_ptr<ObexProfileOps> profile_ops;
@@ -420,11 +425,9 @@ namespace tether::bluetooth {
         uint64_t le_drops_seen = 0;
         int map_failures = 0;
         int64_t next_message_poll = 0;
-        std::string open_map_path;
-        // Whether the phone answers a listing for a child of the message root.
-        // Cleared once, permanently for the session, if it turns out not to.
-        bool map_lists_subfolders = true;
-        bool map_lists_sent = true;
+        // The profile supervisor's count for the session followed here, 0 for none.
+        uint64_t open_map = 0;
+        MapFolders map_folders;
         // The first listing on a new MAP session returns the phone's existing
         // inbox, which on a first run is every message it holds.
         bool map_session_backfill = true;
@@ -442,6 +445,8 @@ namespace tether::bluetooth {
         mutable std::mutex ancs_mutex;
         ConnectionManager::NotificationFn on_notification;
         ConnectionManager::WithdrawFn on_withdraw;
+        ConnectionManager::RemovedFn on_removed;
+        ConnectionManager::AppNameFn on_app_name;
         bool ancs_ready = false;
         std::string ancs_reason;
 
@@ -450,6 +455,12 @@ namespace tether::bluetooth {
         std::atomic<bool> app_icons_wanted{false};
 
         std::shared_ptr<TelephonyClient> telephony;
+        // Says whether call control could work while it is off. Supervisor thread only, like the two below.
+        std::unique_ptr<TelephonyClient> call_support;
+        HandsFreeLink hands_free_link;
+        int64_t next_link_check = 0;
+        std::string logged_hands_free;
+        std::atomic<bool> calls_supported{true};
         mutable std::mutex telephony_mutex;
         ConnectionManager::CallsFn on_calls;
         std::atomic<bool> calls_wanted{false};
@@ -458,6 +469,10 @@ namespace tether::bluetooth {
         // refresh_calls() both publish.
         nlohmann::json last_calls;
         std::mutex calls_publish_mutex;
+
+        // The hands-free link, looked up at most every HANDS_FREE_LINK_SECONDS.
+        const HandsFreeLink& follow_hands_free_link();
+        HandsFree describe_hands_free();
 
         // Brings the telephony client in line with the wanted preference.
         void apply_calls_preference();
@@ -469,6 +484,12 @@ namespace tether::bluetooth {
         std::shared_ptr<TelephonyClient> calls_client() const {
             std::lock_guard<std::mutex> lock(telephony_mutex);
             return telephony;
+        }
+
+        // The clock the supervisors run on. A tick's own `now` is a minute old after a request that timed out.
+        std::chrono::steady_clock::time_point started;
+        int64_t seconds_running() const {
+            return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
         }
 
         void run();
@@ -483,6 +504,12 @@ namespace tether::bluetooth {
         void close_map_session();
         // Lists the inbox and the sent folder. False when the phone did not answer.
         bool list_folders(MapSession& session, std::vector<MapListing>& listings);
+        // Drops a session the phone stopped answering, whichever thread found out.
+        void drop_silent_session();
+        void report_map(std::optional<int64_t> listed_at) const {
+            if (on_map)
+                on_map(listed_at);
+        }
         // The newest listed messages not in the store, pointing into `listings`; the rest only have their read
         // state refreshed. On a new session, `newest_known` is the newest message held before it.
         std::vector<UnseenMessage> find_unseen(const std::vector<MapListing>& listings,
@@ -522,10 +549,39 @@ namespace tether::bluetooth {
         nlohmann::json last_published;
     };
 
+    const HandsFreeLink& ConnectionState::follow_hands_free_link() {
+        if (const int64_t now = seconds_running(); now >= next_link_check) {
+            next_link_check = now + HANDS_FREE_LINK_SECONDS;
+            hands_free_link = detect_hands_free_link(monitor->snapshot(), address);
+        }
+        return hands_free_link;
+    }
+
+    HandsFree ConnectionState::describe_hands_free() {
+        HandsFree out;
+        if (auto client = calls_client()) {
+            out = client->describe(follow_hands_free_link());
+        } else {
+            out.call_interface = call_support ? call_support->call_interface() : CallInterface::Unknown;
+            out.link = follow_hands_free_link();
+        }
+        const std::string line = std::string(to_string(out.state())) + ", interface " + to_string(out.call_interface) +
+                                 ", link " + to_string(out.link.state) +
+                                 (out.link.holder.empty() ? "" : " (" + out.link.holder + ")");
+        if (line != logged_hands_free) {
+            logged_hands_free = line;
+            debug::log(INFO, "bluetooth: hands-free is {}", line);
+        }
+        return out;
+    }
+
     void ConnectionState::refresh_status() {
         nlohmann::json payload = to_json(bearers->status(), profiles->status());
         auto client = calls_client();
-        payload["calls"] = client ? client->status() : nlohmann::json(nullptr);
+        const HandsFree hands_free = describe_hands_free();
+        calls_supported = hands_free.supported();
+        payload["calls"] = client ? client->status(hands_free.link) : nlohmann::json(nullptr);
+        payload["hands_free"] = to_json(hands_free);
         payload["battery"] = phone_battery(monitor, address, payload["calls"]);
         std::lock_guard<std::mutex> lock(status_mutex);
         payload["ancs_ready"] = ancs_ready;
@@ -557,6 +613,7 @@ namespace tether::bluetooth {
             {"classic_connected", bearer.classic_connected},
             {"classic_stuck", bearer.classic_stuck},
             {"le_available", bearer.le_available},
+            {"le_unreported", bearer.le_unreported},
             {"le_connected", bearer.le_connected},
             {"le_drops", bearer.le_drops},
             {"map_open", profiles.map_open},
@@ -588,21 +645,32 @@ namespace tether::bluetooth {
     }
 
     void ConnectionState::close_map_session() {
-        std::lock_guard<std::mutex> lock(g_map_mutex);
-        g_map_session.reset();
-        open_map_path.clear();
+        end_map_session();
+        open_map = 0;
+    }
+
+    void ConnectionState::drop_silent_session() {
+        debug::log(WARN, "bluetooth: the iPhone stopped answering on the MAP session; dropping it");
+        map_failures = 0;
+        // Closed first, so nothing waiting its turn is sent while obexd takes the session down.
+        close_map_session();
+        profiles->drop_silent_map(seconds_running());
+        report_map(std::nullopt);
     }
 
     bool ConnectionState::follow_map_session() {
         if (!profiles->status().map_open) {
-            if (!open_map_path.empty())
+            if (open_map)
                 close_map_session();
+            report_map(std::nullopt);
             return false;
         }
 
-        if (open_map_path != profiles->map_session()) {
-            open_map_path = profiles->map_session();
-            auto session = std::make_shared<MapSession>(profile_ops->bus("map"), open_map_path);
+        if (open_map != profiles->map_generation()) {
+            end_map_session();
+            report_map(std::nullopt);
+            open_map = profiles->map_generation();
+            auto session = std::make_shared<MapSession>(profile_ops->bus("map"), profiles->map_session());
             {
                 std::lock_guard<std::mutex> lock(g_map_mutex);
                 g_map_session = session;
@@ -614,68 +682,40 @@ namespace tether::bluetooth {
                 debug::log(WARN, "bluetooth: SetFolder({}) failed: {}", MAP_MSG_ROOT, err);
             next_message_poll = 0;
             map_session_backfill = true;
-            map_lists_subfolders = true;
-            map_lists_sent = true;
+            map_folders = {};
+        }
+
+        // Found on this thread or by a send or a read receipt on another.
+        if (!current_map_session()) {
+            drop_silent_session();
+            return false;
         }
         return true;
     }
 
     bool ConnectionState::list_folders(MapSession& session, std::vector<MapListing>& listings) {
         std::string err;
-        // Empty means the current folder; a name means that child of it.
-        listings = session.list_messages(map_lists_subfolders ? MAP_FOLDER_INBOX : "", MESSAGE_LIST_MAX, err);
-
-        // Some stacks only answer for the folder they are standing in. Walking
-        // into the inbox costs the sent folder but keeps messages working, so it
-        // is worth one attempt before declaring the session dead.
-        if (!err.empty() && map_lists_subfolders && !map_session_dead(err)) {
-            debug::log(
-                WARN, "bluetooth: listing '{}' failed ({}); falling back to the inbox alone", MAP_FOLDER_INBOX, err);
-            map_lists_subfolders = false;
-            map_lists_sent = false;
-            std::string nav_err;
-            // Relative: the session is parked on the message root.
-            if (!session.set_folder(MAP_FOLDER_INBOX, nav_err))
-                debug::log(WARN, "bluetooth: SetFolder({}) failed: {}", MAP_FOLDER_INBOX, nav_err);
-            err.clear();
-            listings = session.list_messages("", MESSAGE_LIST_MAX, err);
+        if (map_folders.list(session, MESSAGE_LIST_MAX, listings, err)) {
+            map_failures = 0;
+            return true;
         }
 
-        if (!err.empty()) {
-            debug::log(WARN, "bluetooth: ListMessages failed: {}", err);
-            // ponytail: a fail count, not an obexd ObjectManager watcher. Costs up
-            // to MAP_FAILURES_BEFORE_REOPEN polls of latency; subscribe to
-            // org.bluez.obex InterfacesRemoved if that ever proves too slow.
-            if (map_session_dead(err) || ++map_failures >= MAP_FAILURES_BEFORE_REOPEN) {
-                debug::log(WARN, "bluetooth: MAP session is not answering; reopening it");
-                map_failures = 0;
-                profiles->drop_map();
-                close_map_session();
-            }
+        debug::log(WARN, "bluetooth: ListMessages failed: {}", err);
+        if (session.timed_out()) {
+            drop_silent_session();
             return false;
         }
-        map_failures = 0;
-
-        // Replies sent from the phone itself live in a separate folder and name
-        // the user as their sender, so without this a conversation only ever
-        // shows one side of itself.
-        if (map_lists_sent) {
-            std::string sent_err;
-            auto sent = session.list_messages(MAP_FOLDER_SENT, MESSAGE_LIST_MAX, sent_err);
-            if (!sent_err.empty()) {
-                if (!map_session_dead(sent_err)) {
-                    debug::log(WARN,
-                               "bluetooth: the sent folder is unavailable ({}); showing received messages only",
-                               sent_err);
-                    map_lists_sent = false;
-                }
-            } else {
-                // An empty sent folder is just a folder with nothing new in it.
-                // Only an error means the phone will not serve it.
-                listings.insert(listings.end(), sent.begin(), sent.end());
-            }
+        // ponytail: a fail count, not an obexd ObjectManager watcher. Costs up
+        // to MAP_FAILURES_BEFORE_REOPEN polls of latency; subscribe to
+        // org.bluez.obex InterfacesRemoved if that ever proves too slow.
+        if (map_session_gone(err) || ++map_failures >= MAP_FAILURES_BEFORE_REOPEN) {
+            debug::log(WARN, "bluetooth: MAP session is not answering; reopening it");
+            map_failures = 0;
+            close_map_session();
+            profiles->drop_map();
+            report_map(std::nullopt);
         }
-        return true;
+        return false;
     }
 
     std::vector<UnseenMessage> ConnectionState::find_unseen(const std::vector<MapListing>& listings,
@@ -721,6 +761,9 @@ namespace tether::bluetooth {
     // seen before costs one OBEX Get.
     static void fetch_bodies(MapSession& session, std::vector<UnseenMessage>& unseen) {
         for (auto& [message, listing] : unseen) {
+            // The rest keep the preview the listing already gave.
+            if (!session.usable())
+                return;
             BMessage parsed;
             std::string body_err;
             if (session.fetch_bmessage(listing->handle, parsed, body_err))
@@ -767,7 +810,7 @@ namespace tether::bluetooth {
         const auto session = current_map_session();
         // Wall clock, like the notifications messages are matched to. Taken before the
         // bodies are fetched, which can outlast the matching window.
-        const int64_t listed_at = static_cast<int64_t>(std::time(nullptr));
+        const int64_t listed_at = wall_clock();
         std::vector<MapListing> listings;
         if (!session || !list_folders(*session, listings))
             return;
@@ -790,6 +833,13 @@ namespace tether::bluetooth {
         }
         if (backfill && !fresh.empty() && on_backfill)
             on_backfill(fresh, newest_known);
+        report_map(listed_at);
+
+        // The inbox was answered and is dealt with, but something after it was not.
+        if (session->timed_out())
+            drop_silent_session();
+        else
+            profiles->map_answered();
     }
 
     // Pull the phonebook once per session, retrying a failed transfer with backoff.
@@ -972,6 +1022,7 @@ namespace tether::bluetooth {
                 debug::log(INFO, "ancs: {}", reason);
                 publish();
             });
+        client->set_history_handlers(on_removed, on_app_name);
         client->set_content_enabled(ancs_content_wanted.load());
         client->set_app_icons_enabled(app_icons_wanted.load());
         // An iPhone answers a fetch in about 200 ms; waiting for the next one-second tick to process the reply and
@@ -1083,10 +1134,10 @@ namespace tether::bluetooth {
 
     void ConnectionState::run() {
         using namespace std::chrono;
-        const auto started = steady_clock::now();
+        started = steady_clock::now();
 
         while (running) {
-            const int64_t now = duration_cast<seconds>(steady_clock::now() - started).count();
+            const int64_t now = seconds_running();
 
             apply_ancs_preference();
             apply_calls_preference();
@@ -1120,7 +1171,11 @@ namespace tether::bluetooth {
 
             supervise_away_lock(now, obex_up);
 
-            supervise_ancs_solicitation(*monitor, should_solicit_ancs(ancs_enabled, bearer, now, ancs_absent_since));
+            const auto ancs_session = ancs();
+            supervise_ancs_solicitation(
+                *monitor,
+                should_solicit_ancs(
+                    ancs_enabled, bearer, now, ancs_absent_since, ancs_session && ancs_session->subscribed()));
 
             // publish() drops a payload identical to the last one, so refreshing
             // every tick costs nothing and cannot miss a transition.
@@ -1140,7 +1195,7 @@ namespace tether::bluetooth {
                 ancs_pending = false;
                 lock.unlock();
                 if (auto client = ancs())
-                    client->pump(duration_cast<seconds>(steady_clock::now() - started).count());
+                    client->pump(seconds_running());
                 lock.lock();
             }
         }
@@ -1207,6 +1262,11 @@ namespace tether::bluetooth {
             auto client = state->calls_client();
             return client && client->present();
         });
+        state_->bearer_ops->set_call_support_probe(
+            [state = state_.get()] { return state->describe_hands_free().supported(); });
+        state_->call_support = make_telephony_client(*state_->monitor, address);
+        state_->hands_free_link = {};
+        state_->next_link_check = 0;
         state_->profile_ops = std::make_unique<ObexProfileOps>(address);
         state_->bearers = std::make_unique<BearerSupervisor>(*state_->bearer_ops, ancs_effective);
         state_->profiles = std::make_unique<ProfileSupervisor>(*state_->profile_ops);
@@ -1236,10 +1296,7 @@ namespace tether::bluetooth {
         // MapSession borrows profile_ops' bus connection, which is released
         // below. Drop the session before anything can hand out a pointer into a
         // connection that is about to go away.
-        {
-            std::lock_guard<std::mutex> lock(g_map_mutex);
-            g_map_session.reset();
-        }
+        end_map_session();
 
         // Everything below is scoped to one device and one set of sessions, and
         // must not leak into the next start().
@@ -1252,6 +1309,7 @@ namespace tether::bluetooth {
             std::lock_guard<std::mutex> lock(state_->telephony_mutex);
             state_->telephony.reset();
         }
+        state_->call_support.reset();
         state_->calls_enabled = false;
         state_->last_calls = nullptr;
 
@@ -1263,7 +1321,7 @@ namespace tether::bluetooth {
         state_->profile_ops.reset();
         state_->bearer_ops.reset();
 
-        state_->open_map_path.clear();
+        state_->open_map = 0;
         state_->contact_pull = {};
         {
             std::lock_guard<std::mutex> lock(state_->call_history_mutex);
@@ -1298,6 +1356,16 @@ namespace tether::bluetooth {
         return client && client->perform_action(uid, action);
     }
 
+    ancs::DismissRequest ConnectionManager::dismiss_notification(uint32_t uid, uint64_t session) {
+        auto client = state_->ancs();
+        return client ? client->dismiss(uid, session) : ancs::DismissRequest::NotConnected;
+    }
+
+    void ConnectionManager::set_history_handlers(RemovedFn on_removed, AppNameFn on_app_name) {
+        state_->on_removed = std::move(on_removed);
+        state_->on_app_name = std::move(on_app_name);
+    }
+
     nlohmann::json ConnectionManager::notifications(size_t limit) const {
         nlohmann::json out = nlohmann::json::array();
         auto client = state_->ancs();
@@ -1313,6 +1381,8 @@ namespace tether::bluetooth {
     void ConnectionManager::set_backfill_handler(BackfillFn on_backfill) {
         state_->on_backfill = std::move(on_backfill);
     }
+
+    void ConnectionManager::set_map_handler(MapFn on_map) { state_->on_map = std::move(on_map); }
 
     void ConnectionManager::refresh_calls() { state_->sync_calls(); }
 
@@ -1375,6 +1445,8 @@ namespace tether::bluetooth {
         auto client = state_->calls_client();
         return client && client->available();
     }
+
+    bool ConnectionManager::call_control_supported() const { return state_->calls_supported; }
 
     nlohmann::json ConnectionManager::calls() const {
         auto client = state_->calls_client();

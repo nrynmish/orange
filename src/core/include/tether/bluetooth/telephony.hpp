@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tether/bluetooth/hands_free.hpp"
 #include "tether/bluetooth/objects.hpp"
 
 #include <gio/gio.h>
@@ -57,6 +58,8 @@ namespace tether::bluetooth {
         virtual GDBusConnection* connection() const = 0;
         // An empty gateway path means this stack is not serving the address.
         virtual TelephonySnapshot snapshot() const = 0;
+        // Whether this stack offers call control at all, phone or no phone.
+        virtual CallInterface call_interface() const { return CallInterface::Unknown; }
     };
 
     // The iPhone's audio gateway. Sources are consulted in order and the first with a gateway wins.
@@ -74,7 +77,13 @@ namespace tether::bluetooth {
         // the service level connection up. Presence, not readiness.
         bool present() const;
 
-        nlohmann::json status() const;
+        // The best answer of any stack.
+        CallInterface call_interface() const;
+
+        // `link` is what is known of the RFCOMM link, for when no stack serves the phone.
+        HandsFree describe(const HandsFreeLink& link = {}) const;
+
+        nlohmann::json status(const HandsFreeLink& link = {}) const;
         nlohmann::json calls() const;
 
         // The number is normalized here, so callers may pass what the user typed.

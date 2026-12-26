@@ -20,6 +20,8 @@ namespace tether::bluetooth {
         std::string device_address;
         // True when the resulting bond covers LE as well as BR/EDR.
         bool dual_bond = false;
+        // This BlueZ does not say, so dual_bond being false is not a BR/EDR-only bond.
+        bool le_bond_unknown = false;
         // Which transaction actually produced the bond, which is not always the
         // one that was asked for: connect-first falls back to an explicit pair.
         AuthStrategy auth_strategy_used = AuthStrategy::ConnectFirst;

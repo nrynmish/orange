@@ -64,6 +64,10 @@ namespace tether::bluetooth {
         bool operator==(const Adapter&) const = default;
     };
 
+    // Whether a bond covers LE. Unknown is a BlueZ that reports no bearers and no link that has
+    // settled it yet, which is not evidence that the LE keys are missing.
+    enum class LeBond { None, Unknown, Bonded };
+
     struct Device {
         std::string path;
         std::string adapter_path;
@@ -94,6 +98,15 @@ namespace tether::bluetooth {
         // org.bluez.Battery1 Percentage, -1 when BlueZ exposes none.
         int battery = -1;
 
+        // BlueZ put a Bearer.* interface on this device, populated or not. Versions with the
+        // bearer API do that for every device, BR/EDR-only ones included; older ones never do.
+        bool bearer_reported = false;
+
+        // From the kernel, and only when BlueZ reports no bearer; see kernel_links.hpp.
+        // Unset when the kernel could not be asked.
+        std::optional<bool> le_link_observed;
+        bool le_bond_observed = false;
+
         bool has_le_bearer = false;
         bool le_paired = false;
         bool le_bonded = false;
@@ -106,7 +119,16 @@ namespace tether::bluetooth {
         bool classic_state_known = false;
 
         bool classic_link_up() const { return classic_state_known ? classic_connected : connected; }
-        bool le_link_up() const { return le_connected || (ancs_notifying && services_resolved); }
+        bool le_link_up() const {
+            // ANCS can run over BR/EDR, so a kernel reading outranks the subscription.
+            return le_link_observed.value_or(le_connected || (ancs_notifying && services_resolved));
+        }
+
+        LeBond le_bond() const {
+            if (bearer_reported)
+                return has_le_bearer && le_bonded ? LeBond::Bonded : LeBond::None;
+            return le_bond_observed ? LeBond::Bonded : LeBond::Unknown;
+        }
 
         bool has_uuid(const std::string& uuid) const;
         bool supports_map() const { return has_uuid(UUID_MAP_MAS); }
@@ -226,6 +248,8 @@ namespace tether::bluetooth {
         bool class_ok = false;
         bool bonded_device_present = false;
         bool bond_has_le = false;
+        // The bond may cover LE, but this BlueZ does not say and nothing has proved it yet.
+        bool bond_le_unknown = false;
         bool bond_carries_ancs = false;
         bool secure_connections = false;
         bool secure_connections_known = false;
@@ -243,6 +267,7 @@ namespace tether::bluetooth {
 
     const char* to_string(DeliveryMode mode);
     const char* to_string(BearerApi api);
+    const char* to_string(LeBond bond);
 
     // Decodes an ObjectManager.GetManagedObjects reply, a{oa{sa{sv}}}. Accepts
     // either the raw reply tuple or the unwrapped dictionary. Returns an empty

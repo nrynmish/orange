@@ -167,6 +167,8 @@ namespace tether::ui {
             daemon_send({{"command", "bt_airpods"}});
             // primes the tray unread count
             daemon_send({{"command", "bt_list_threads"}});
+            // and the badge on the Notifications tab
+            daemon_send({{"command", "bt_notification_history"}});
             set_status_main(_("Daemon Online"));
             tray_refresh();
             return G_SOURCE_REMOVE;

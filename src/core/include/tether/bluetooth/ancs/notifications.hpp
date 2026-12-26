@@ -24,6 +24,8 @@ namespace tether::bluetooth::ancs {
         std::string body;
         CategoryId category = CategoryId::Other;
         int64_t received = 0;
+        // Whether the phone gave `received`; otherwise it is when the notification arrived here.
+        bool dated = true;
         bool silent = false;
         bool has_positive_action = false;
         bool has_negative_action = false;
@@ -34,6 +36,16 @@ namespace tether::bluetooth::ancs {
         std::string icon_file;
 
         bool operator==(const Notification&) const = default;
+    };
+
+    // What became of a request to dismiss a notification on the phone. Queued is not dismissed: only the phone's own
+    // Removed event says that.
+    enum class DismissRequest {
+        Queued,
+        NotConnected, // no live notification session
+        Stale,        // the uid belongs to an earlier session, or the phone no longer has it
+        Unsupported,  // the phone offers no negative action, or it would decline or end a call
+        Busy,         // too much queued; try again
     };
 
     // Whether a Source event should be resolved and shown.
@@ -123,6 +135,9 @@ namespace tether::bluetooth::ancs {
         void clear();
         void begin_session();
         uint64_t session() const { return session_; }
+        // Whether the phone announced `uid` in this session and has not removed it. Holds for ones too old to be
+        // retained here.
+        bool announced(uint32_t uid) const { return seen_.count(uid) != 0; }
 
         // True when it replaced a copy from an earlier session: a replay iOS did not flag pre-existing.
         bool store(const Notification& notification);
@@ -136,6 +151,7 @@ namespace tether::bluetooth::ancs {
 
     private:
         std::map<uint32_t, int64_t> seen_;
+        // Unique in this process, so a uid from a client since replaced is never taken for a current one.
         uint64_t session_ = 0;
         std::map<uint32_t, Notification> notifications_;
         std::vector<uint32_t> order_;

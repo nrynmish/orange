@@ -9,6 +9,7 @@
 #include "tether/bluetooth/journal.hpp"
 #include "tether/bluetooth/lan_info.hpp"
 #include "tether/bluetooth/monitor.hpp"
+#include "tether/bluetooth/notification_history.hpp"
 #include "tether/bluetooth/phone_audio.hpp"
 #include "tether/bluetooth/removed_threads.hpp"
 #include "tether/core.hpp"
@@ -205,6 +206,8 @@ namespace tether {
                     delete_retained_stores();
                 else
                     bluetooth::move_retained_store(previous, config.retention);
+                if (bluetooth::g_notification_history)
+                    bluetooth::g_notification_history->retention_changed();
             }
             publish_bt_status();
             return Reply::Ok;
@@ -421,6 +424,69 @@ namespace tether {
                                                                            : bluetooth::ancs::ActionId::Negative);
             broadcast_local_event(event);
             return Reply::Ok;
+        }
+
+        // --- Notification history ---
+
+        // {"ids": [...]}, {"app_id": "..."} or {"all": true}. Anything else selects nothing.
+        bluetooth::NotificationHistory::Selection history_selection(const nlohmann::json& args) {
+            bluetooth::NotificationHistory::Selection which;
+            if (const auto ids = args.find("ids"); ids != args.end() && ids->is_array())
+                for (const auto& id : *ids)
+                    if (id.is_string())
+                        which.ids.push_back(id.get<std::string>());
+            if (const auto app = args.find("app_id"); app != args.end() && app->is_string())
+                which.app_id = app->get<std::string>();
+            if (const auto all = args.find("all"); all != args.end() && all->is_boolean())
+                which.all = all->get<bool>();
+            return which;
+        }
+
+        Reply bt_notification_history(const Request& request) {
+            size_t limit = bluetooth::HISTORY_MAX_NOTIFICATIONS;
+            if (const auto wanted = request.args.find("limit"); wanted != request.args.end())
+                if (wanted->is_number_unsigned())
+                    limit = std::min(limit, wanted->get<size_t>());
+            if (bluetooth::g_notification_history)
+                bluetooth::g_notification_history->list(
+                    limit, [&](const nlohmann::json& reply) { reply_with(request, reply); });
+            return Reply::Sent;
+        }
+
+        Reply bt_notification_mark_read(const Request& request) {
+            if (bluetooth::g_notification_history)
+                bluetooth::g_notification_history->mark_read(history_selection(request.args),
+                                                             request.args.value("read", true));
+            return Reply::Ok;
+        }
+
+        // Local only. The phone's copy is bt_notification_dismiss's business.
+        Reply bt_notification_remove(const Request& request) {
+            if (bluetooth::g_notification_history)
+                bluetooth::g_notification_history->remove(history_selection(request.args));
+            return Reply::Ok;
+        }
+
+        Reply bt_notification_clear(const Request& request) {
+            auto which = history_selection(request.args);
+            which.ids.clear();
+            which.all = !request.args.contains("app_id");
+            if (bluetooth::g_notification_history)
+                bluetooth::g_notification_history->remove(which);
+            return Reply::Ok;
+        }
+
+        Reply bt_notification_dismiss(const Request& request) {
+            if (!bluetooth::g_notification_history)
+                return Reply::Ok;
+            return reply_with(request, bluetooth::g_notification_history->dismiss(history_selection(request.args)));
+        }
+
+        Reply bt_notification_open(const Request& request) {
+            if (!bluetooth::g_notification_history || !request.args["id"].is_string())
+                return Reply::Ok;
+            return reply_with(request,
+                              bluetooth::g_notification_history->open_app(request.args["id"].get<std::string>()));
         }
 
         // --- Calls ---
@@ -649,6 +715,12 @@ namespace tether {
                 {"bt_send_message", {bt_send_message, {"thread", "body"}}},
                 {"bt_list_notifications", {bt_list_notifications}},
                 {"bt_notification_action", {bt_notification_action, {"uid"}}},
+                {"bt_notification_history", {bt_notification_history}},
+                {"bt_notification_mark_read", {bt_notification_mark_read}},
+                {"bt_notification_remove", {bt_notification_remove}},
+                {"bt_notification_clear", {bt_notification_clear}},
+                {"bt_notification_dismiss", {bt_notification_dismiss}},
+                {"bt_notification_open", {bt_notification_open, {"id"}}},
 
                 {"bt_list_calls", {bt_list_calls}},
                 {"bt_list_call_history", {bt_list_call_history}},

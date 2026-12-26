@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 #include <set>
+#include <tether/bluetooth/hands_free.hpp>
 #include <tether/i18n.hpp>
 
 namespace tether::tui {
@@ -251,6 +252,10 @@ namespace tether::tui {
                             }));
                     }
                 }
+                if (std::string(setting->id) == "calls" && !hands_free_.empty()) {
+                    rows.push_back(blank_row());
+                    rows.push_back(text_row(hands_free_, Tone::Muted));
+                }
                 if (std::string(setting->id) == "popups") {
                     const json muted = status_.value("muted_apps", json::array());
                     if (!muted.empty())
@@ -307,8 +312,11 @@ namespace tether::tui {
             }
 
             bool handle_event(const json& event) override {
-                if (event.value("command", "") == "bt_status")
+                const std::string command = event.value("command", "");
+                if (command == "bt_status")
                     status_ = event;
+                else if (command == "bt_connection_changed")
+                    hands_free_ = bluetooth::hands_free_details(event);
                 return false;
             }
 
@@ -371,6 +379,8 @@ namespace tether::tui {
             }
 
             json status_ = json::object();
+            // Whether call control can work here, in words.
+            std::string hands_free_;
             std::string selected_;
         };
 

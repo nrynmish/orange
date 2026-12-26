@@ -29,6 +29,9 @@ namespace tether::bluetooth {
         std::vector<std::pair<std::string, std::string>> literals_;
     };
 
+    // The installed BlueZ's version, e.g. "5.72", from its own tools. Empty when they are not there. Cached.
+    std::string installed_bluez_version();
+
     // True for keys whose values are personal content and must never appear in
     // a report.
     bool is_content_key(const std::string& key);

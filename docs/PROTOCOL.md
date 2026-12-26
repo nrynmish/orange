@@ -522,6 +522,30 @@ The two `*_reason` strings are written for display (permission is off or a trans
 `busy` means another computer holds the phone's single MAP session.
 `*_held` means the profile is released on this computer, by hand or because the session is locked or idle.
 
+`hands_free` answers three separate questions about calls, and is present with call control off too:
+
+```json
+"hands_free": {
+  "state": "unsupported",
+  "link": "established",
+  "link_holder": "WirePlumber",
+  "interface": "unsupported",
+  "supported": false,
+  "backend": "",
+  "ready": false,
+  "reason": "The iPhone's Hands-Free link is up and WirePlumber holds it, but ..."
+}
+```
+
+| Field | Values |
+| --- | --- |
+| `state` | `off` (call control is switched off), `unsupported` (nothing here offers call control), `waiting` (it is offered, the phone has no gateway up), `connecting`, `ready` |
+| `link` | The Bluetooth hands-free link: `established`, `not_detected`, `unknown` |
+| `interface` | Whether BlueZ or PipeWire offers call control: `available`, `unsupported`, `unknown` |
+| `ready` | Whether calls can be controlled now |
+
+`unsupported` is not a failed connection. `reason` is written for display.
+
 #### `bt_hold` (Client -> Daemon, broadcast)
 **Payload**: `{"command": "bt_hold", "profile": "map", "held": true}`
 Releases (`held: true`) or reclaims a profile on this computer: `map`, `pbap`, `ancs`, or `all`.
@@ -722,7 +746,7 @@ One of `encrypted` (the default), `plaintext`, or `none`. Persists to `retention
 `$XDG_CONFIG_HOME/tether/bluetooth.json` and answers with a fresh `bt_status`.
 
 Changing the mode moves what is already stored to the path the new mode uses; `none`
-deletes the message journal and the contact cache outright. `bt_status` carries
+deletes the message journal, the contact cache and the notification history outright. `bt_status` carries
 `retention` alongside `retention_ready`, which is false when the mode is `encrypted` and
 the wallet has no key to offer yet — the link stays up in that state, but nothing is
 retained or replayed. See `BLUETOOTH.md` for the on-disk format.
@@ -731,6 +755,82 @@ retained or replayed. See `BLUETOOTH.md` for the on-disk format.
 **Payload**: `{"command": "bt_notification_action", "uid": 42, "action": "positive"}`
 ANCS offers positive and negative actions only — there is no free-text reply on a mirrored
 notification. Answers with `bt_notification_action_result`.
+
+### Notification history
+
+What the iPhone showed, kept by the daemon across reconnects and restarts: up to 1,000
+notifications for 30 days, under the `retention` setting. The daemon owns the read state, so
+every client agrees. `bt_list_notifications` above is unchanged and lists the current session only.
+
+Texts are not part of it, `bt_list_threads` has them. The exception is a text that delivers a
+one-time code, which is kept in both places. Its record has these fields as well:
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `sms_code`. Absent on every other record |
+| `code` | The code, without the spaces or dashes it was sent with |
+| `address` | The sender's number or sender ID. `title` has the name to show. Empty if only the notification arrived |
+
+`app_id` is `com.apple.MobileSMS`, `body` is the whole message, and `on_phone` is about the text's
+notification, not the text. Which texts count is decided in `src/core/src/otp_classifier.cpp`.
+
+A record:
+
+```json
+{
+  "id": "5f0c...", "app_id": "net.whatsapp.WhatsApp", "app_name": "WhatsApp",
+  "title": "Ann", "subtitle": "", "body": "Hello", "category": 4,
+  "timestamp": 1800000000, "dated": true, "silent": false,
+  "read": false, "on_phone": true,
+  "positive_action": false, "negative_action": true,
+  "can_dismiss": true, "dismissing": false, "open_with": "WhatsApp"
+}
+```
+
+`id` is Tether's own and stable; ANCS uids are not, and never appear here. `dated` is false when
+the phone gave no time and `timestamp` is the arrival. `on_phone` is `null` while it is not
+known, as after a restart until the phone has replayed its list. `open_with` names the installed
+Linux app, or is empty.
+
+Commands that take a selection accept `"ids": [...]`, `"app_id": "..."` or `"all": true`.
+
+#### `bt_notification_history` (Client -> Daemon, answered directly)
+**Payload**: `{"command": "bt_notification_history", "limit": 200}` (`limit` is optional)
+**Response**: `{"command": "bt_notification_history", "notifications": [...], "total": 412, "unread": 3}`,
+newest first.
+
+#### `bt_notification_mark_read` (Client -> Daemon, broadcast)
+**Payload**: `{"command": "bt_notification_mark_read", "ids": ["5f0c..."], "read": true}`
+Local only: ANCS has no read state. `read` defaults to true.
+
+#### `bt_notification_remove` / `bt_notification_clear` (Client -> Daemon, broadcast)
+**Payload**: `{"command": "bt_notification_remove", "ids": ["5f0c..."]}` or
+`{"command": "bt_notification_clear"}`, optionally with `app_id`
+Deletes from this computer. The iPhone keeps its copy, and replaying it does not bring the
+record back.
+
+#### `bt_notification_dismiss` (Client -> Daemon, answered directly)
+**Payload**: `{"command": "bt_notification_dismiss", "ids": ["5f0c..."]}`
+**Response**: `{"command": "bt_notification_dismiss_result", "requested": [...], "refused": [{"id", "reason"}]}`
+
+Asks the iPhone to dismiss. **`requested` does not mean dismissed.** The outcome follows as
+`bt_notification_dismissal`. Refused without asking the phone: `unknown`, `not_on_phone`,
+`stale` (not replayed since the last reconnect), `unsupported` (no negative action, or a call it
+would decline), `not_connected`. Many at once are sent eight at a time.
+
+#### `bt_notification_dismissal` (Daemon -> Clients)
+`{"command": "bt_notification_dismissal", "id": "5f0c...", "state": "confirmed", "reason": ""}`
+`requested` once it is on its way, then one of `confirmed` (the phone reported it gone),
+`unconfirmed` (no word within 15 seconds) or `refused`.
+
+#### `bt_notification_open` (Client -> Daemon, answered directly)
+**Payload**: `{"command": "bt_notification_open", "id": "5f0c..."}`
+Opens the Linux app and marks the notification read. Answers `bt_notification_open_result` with
+`success`, and `reason` `unknown`, `no_app` or `failed`.
+
+#### `bt_notification_history_changed` (Daemon -> Clients)
+`{"command": "bt_notification_history_changed", "changed": [records], "removed": [ids], "unread": 2}`
+Only what changed. With `"reset": true`, ask for `bt_notification_history` again.
 
 #### `bt_mute_app` (Client -> Daemon, broadcast)
 **Payload**: `{"command": "bt_mute_app", "app_id": "org.whispersystems.signal", "app_name": "Signal", "muted": true}`
